@@ -6,7 +6,7 @@ import pytest
 import benchmark
 from llm import LLM
 from methods import deepread_adapter, vcl_adapter
-from prompts import DOCRED_QUERY, OUTPUT_KEYS, PROMPT_VERSION
+from prompts import DOCRED_QUERY, OUTPUT_KEYS, PROMPT_VERSION, task_instructions
 
 
 def record_for(dataset, identifier):
@@ -14,6 +14,22 @@ def record_for(dataset, identifier):
     directory = benchmark.DATA / directory
     record = next(record for record in benchmark.read_records(directory, "pilot") if record[id_key] == identifier)
     return directory, record
+
+
+@pytest.mark.parametrize(("dataset", "identifier", "metadata", "contract"), [
+    ("docred", "docred-dev-0244", "Relation vocabulary", '"relations": []'),
+    ("aoe", "academic_PMD_1_en", "Table columns", "Output shape"),
+])
+def test_memory_task_keeps_shared_inference_inputs_without_the_final_contract(dataset, identifier, metadata, contract):
+    directory, record = record_for(dataset, identifier)
+    record.update(labels=["GOLD_SENTINEL"], answers=["GOLD_SENTINEL"], key_columns=["EVALUATION_SENTINEL"])
+    task, _ = benchmark.prepare_input(dataset, record, directory)
+    memory_task = task_instructions(task, include_output_contract=False)
+    final_task = task_instructions(task)
+    assert task["query"] in memory_task and metadata in memory_task
+    assert final_task.startswith(memory_task)
+    assert contract not in memory_task and contract in final_task
+    assert "SENTINEL" not in final_task
 
 
 def render(dataset, directory, record):

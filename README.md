@@ -143,7 +143,7 @@ The generation limits are 120,000 estimated input tokens per request, 250,000 cu
 
 ### Prepare the local embedding tokenizer
 
-Vector and Hybrid use `tiktoken==0.14.0` and the same `cl100k_base` encoding for `text-embedding-3-small` (default, 1,536 dimensions) and `text-embedding-3-large` (3,072 dimensions). Run this preparation once from the project root. Subsequent tokenizer loads read only the verified local file. BM25 does not need this file. [Embedding tokenizer and dimensions](https://developers.openai.com/api/docs/guides/embeddings) · [Official vocabulary checksum](https://github.com/openai/tiktoken/blob/main/tiktoken_ext/openai_public.py)
+Vector and Hybrid use `tiktoken==0.14.0` and the same `cl100k_base` encoding for `text-embedding-3-small` (default, 1,536 dimensions) and `text-embedding-3-large` (3,072 dimensions). MemAgent uses the same vocabulary for chunking and memory capacity. Run this preparation once from the project root. Subsequent tokenizer loads read only the verified local file. BM25 does not need this file. [Embedding tokenizer and dimensions](https://developers.openai.com/api/docs/guides/embeddings) · [Official vocabulary checksum](https://github.com/openai/tiktoken/blob/main/tiktoken_ext/openai_public.py)
 
 ```powershell
 & .\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -203,6 +203,73 @@ Run from the project root after setting an OpenAI API key. Vector and Hybrid als
 & .\.venv\Scripts\python.exe .\benchmark.py --method deepread --dataset docred --instance docred-dev-0244 --retrieval bm25 --provider openai --model gpt-6-luna --live
 & .\.venv\Scripts\python.exe .\benchmark.py --method deepread --dataset docred --instance docred-dev-0244 --retrieval vector --provider openai --model gpt-6-luna --embedding-model text-embedding-3-small --live
 & .\.venv\Scripts\python.exe .\benchmark.py --method deepread --dataset aoe --instance academic_PMD_1_en --retrieval hybrid --provider openai --model gpt-6-luna --embedding-model text-embedding-3-small --live
+```
+
+## Milestone 4 — MemAgent w/o RL
+
+MemAgent processes the documents in order, updates a bounded free-form memory after each chunk, and uses the last memory to answer the task. Each successful update overwrites the previous memory. Memory persists across documents in one instance and resets for every new instance. A one-chunk instance still requires an update and a final call. Forgetting is a possible outcome of the model's update choices. [MemAgent workflow, ablations and prompts](https://arxiv.org/html/2507.02259v2)
+
+The adapter verifies the pinned quickstart at commit `ef4219b23499a069cb00e5daff4c426d4c600851` and reads `TEMPLATE`, `TEMPLATE_FINAL`, `NO_MEMORY`, `RECURRENT_CHUNK_SIZE` and `RECURRENT_MAX_NEW` as Python literals. It adapts the short recurrent loop to the shared synchronous API client in place of the quickstart's `async_query_llm()` transport. The benchmark uses external generative APIs without method-specific reinforcement learning or original RL checkpoints. Its results characterize this prompt-only variant. [Pinned quickstart](https://github.com/BytedTsinghua-SIA/MemAgent/blob/ef4219b23499a069cb00e5daff4c426d4c600851/quickstart.py)
+
+### Input and prompts
+
+The adapter uses the shared inference inputs and source wrappers from VCL. DocRED sentence indices and entity metadata stay available to the update prompt. AOE Markdown text, filenames, tables and document order are preserved. The complete serialized context is split sequentially without overlap or the quickstart's initial context cutoff. A chunk ends at a valid UTF-8 boundary and fits its token limit when encoded independently. Each update includes the source references that intersect the chunk.
+
+Prepare the [local vocabulary](#prepare-the-local-embedding-tokenizer) once. The shared `cl100k_base` reference tokenizer determines chunk boundaries and visible memory length for both generation providers. Request estimates use `ceil(serialized UTF-8 bytes / 4)`. Provider usage is recorded separately.
+
+The update template retains its original framing and introductory instructions. The added system instructions ask for free-form grounded memory, including useful partial evidence, identifiers and source references. The task retains the shared query and metadata. The final template replaces the boxed-answer clause with the shared JSON contract. The final request receives only the task and last accepted memory along with the system instructions. The prompt version is `memagent-prompt-only-v1/structured-extraction-en-v2`.
+
+### Limits and traces
+
+| CLI option | Default for MemAgent |
+|---|---:|
+| `--chunk-size` | 5,000 reference tokens |
+| `--memory-size` | 1,024 visible reference tokens |
+| `--max-memory-output-tokens` | 4,096 provider tokens per update |
+| `--max-output-tokens` | 4,096 provider tokens for final generation |
+| `--max-input-tokens` | 120,000 estimated input tokens per request |
+| `--max-total-input-tokens` | 250,000 estimated input tokens per instance |
+| `--max-rounds` | 32 calls including final generation |
+
+MemAgent plans one update per chunk and one final call. Preflight rejects known violations. It also logs a conservative upper bound for each unknown memory contribution using 128 JSON bytes per reference token. An upper bound above budget is a warning in the trace. The runner checks the actual serialized prompt estimate again before every request. OpenAI uses independent Responses calls with `store=False` and truncation disabled. Gemini uses independent Chat Completions calls and is the CLI default. Each request is attempted at most once.
+
+The model's output allowance may include reasoning tokens. The adapter checks the visible memory against `--memory-size` and records the full response and token count before stopping on oversize or empty memory. Refusals, incomplete generations, unexpected tools and provider errors also stop the run. The final JSON uses its own output allowance.
+
+The local JSONL records `variant=without_rl` and the planned and processed chunks. Chunk offsets are zero-based half-open ranges in the serialized context. They include byte positions and the token span in the complete context before independent chunk encoding. Calls are tagged `memory_update` or `final_generation`. Each update records the prior, raw and accepted memory, its reference token count and its zero-based call index. Call records include request snapshots, input estimates, status and provider usage. The final phase has its own trace and is the only phase that can supply a prediction. Simulated usage and unreported usage stay unknown.
+
+### Offline verification and corpus coverage
+
+```powershell
+& .\.venv\Scripts\python.exe -m pip check
+& .\.venv\Scripts\python.exe -m pytest tests/ -q
+foreach ($provider in 'gemini','openai') {
+    foreach ($dataset in 'docred','aoe') {
+        & .\.venv\Scripts\python.exe .\benchmark.py --method memagent --dataset $dataset --split pilot --provider $provider --dry-run
+        if ($LASTEXITCODE -ne 0) { throw "Dry run failed for $dataset / $provider" }
+    }
+}
+```
+
+Dry runs load the real tokenizer and execute the full loop using distinct scripted memories and an empty JSON prediction. In the DocRED pilot `docred-dev-0244`, the only update receives `No previous memory` and the final call receives `Synthetic memory for chunk 1.` In AOE pilot `academic_PMD_1_en`, five updates pass the latest memory between chunks and the final call receives only `Synthetic memory for chunk 5.`. These responses are fixtures for checking request flow.
+
+| Dataset | Split | Instances | Serialized context tokens | Final task tokens | Largest chunk | Calls per instance |
+|---|---|---:|---:|---:|---:|---:|
+| DocRED | Pilot | 5 | 236–287 | 1,783–2,458 | 287 | 2 |
+| DocRED | Test | 30 | 185–509 | 1,580–2,640 | 509 | 2 |
+| AOE | Pilot | 2 | 9,805–21,329 | 147–323 | 5,000 | 3–6 |
+| AOE | Test | 12 | 17,283–68,045 | 146–523 | 5,000 | 5–15 |
+
+The seven pilots plan 19 calls per provider. `academic_PMD_1_en` uses five chunks plus final generation. `medical_fmed-12-1607970_table_5_en` uses two chunks plus final generation. All 49 instances fit the default round and known input limits for both providers. Ten AOE test instances have a theoretical upper bound above the cumulative input limit. The per-instance audit records known overhead, round sufficiency and these warnings separately for both providers. To reproduce the audit, iterate both splits with `benchmark.read_records()`, project records using `benchmark.prepare_input()`, and call `memagent_adapter.plan_instance()` with default settings and the verified encoding.
+
+### Manual smoke tests
+
+Live execution requires one explicit pilot ID, the verified local vocabulary and the selected provider's credentials. Use `OPENAI_API_KEY` or `OPEN_AI_KEY` for OpenAI and `GEMINI_KEY` for Gemini. Each update and the final generation use a separate request, so provider rate limits can interrupt a run.
+
+```powershell
+& .\.venv\Scripts\python.exe .\benchmark.py --method memagent --dataset docred --instance docred-dev-0244 --provider openai --model gpt-6-luna --live
+& .\.venv\Scripts\python.exe .\benchmark.py --method memagent --dataset aoe --instance academic_PMD_1_en --provider openai --model gpt-6-luna --chunk-size 5000 --memory-size 1024 --live
+& .\.venv\Scripts\python.exe .\benchmark.py --method memagent --dataset aoe --instance academic_PMD_1_en --provider openai --model gpt-6-luna --chunk-size 5000 --memory-size 4096 --live
+& .\.venv\Scripts\python.exe .\benchmark.py --method memagent --dataset docred --instance docred-dev-0244 --provider gemini --model gemini-3.1-flash-lite --live
 ```
 
 ## Method repositories inspected

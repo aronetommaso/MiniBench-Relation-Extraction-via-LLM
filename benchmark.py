@@ -15,8 +15,9 @@ from llm import (
     DEFAULT_MAX_ROUNDS, DEFAULT_MAX_TOTAL_INPUT_TOKENS, DEFAULT_OPENAI_MODEL, INPUT_ESTIMATOR,
     LLM, aggregate_usage, embedding_key, live_settings,
 )
-from methods import deepread_adapter, vcl_adapter
+from methods import deepread_adapter, memagent_adapter, vcl_adapter
 from prompts import DOCRED_QUERY, OUTPUT_KEYS, validate_prediction
+from tokenization import VOCABULARY_FILE
 
 
 ROOT = Path(__file__).resolve().parent
@@ -28,6 +29,7 @@ MENTION_FIELDS = ("name", "pos", "sent_id", "type")
 METHODS = {
     "vcl": (vcl_adapter.extract, vcl_adapter.VCL_REVISION, vcl_adapter.VCL_PROMPT_VERSION),
     "deepread": (deepread_adapter.extract, deepread_adapter.DEEPREAD_REVISION, deepread_adapter.DEEPREAD_PROMPT_VERSION),
+    "memagent": (memagent_adapter.extract, memagent_adapter.MEMAGENT_REVISION, memagent_adapter.MEMAGENT_PROMPT_VERSION),
 }
 
 
@@ -122,6 +124,8 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
     started = perf_counter()
     extract, revision, prompt_version = METHODS[args.method]
     deepread = args.method == "deepread"
+    memagent = args.method == "memagent"
+    multi_call = deepread or memagent
     simulated = None if args.live else json.dumps({OUTPUT_KEYS[args.dataset]: []})
     method_config = None
     embeddings = None
@@ -129,10 +133,15 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
         if args.embedding_settings is not None:
             embeddings = Embeddings(
                 args.embedding_settings, api_key=embedding_api_key, simulated=not args.live,
-                cache_dir=CACHE / "embeddings", tokenizer_path=CACHE / "tokenizers" / "cl100k_base.tiktoken",
+                cache_dir=CACHE / "embeddings", tokenizer_path=CACHE / "tokenizers" / VOCABULARY_FILE,
             )
         method_config = deepread_adapter.RetrievalConfig(args.retrieval, args.retrieval_top_k, embeddings)
         prompt_version = method_config.prompt_version
+    elif memagent:
+        method_config = memagent_adapter.MemAgentConfig(
+            chunk_size=args.chunk_size, memory_size=args.memory_size,
+            max_memory_output_tokens=args.max_memory_output_tokens, tokenizer_path=CACHE / "tokenizers" / VOCABULARY_FILE,
+        )
     llm = LLM(
         model=model,
         api_key=api_key,
@@ -156,7 +165,7 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, ImportError) as exc:
             status, error = "extraction_error", {"message": str(exc)}
         else:
-            if deepread:
+            if multi_call:
                 status = llm.method_trace["termination_reason"]
                 error = llm.method_trace.get("error")
                 if status == "final_answer":
@@ -200,7 +209,7 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
         "prompt_version": prompt_version,
         "calls": llm.calls,
     }
-    if deepread:
+    if multi_call:
         result.update(
             reported_model=next(
                 (turn["reported_model"] for turn in reversed(llm.calls) if turn.get("reported_model")), None
@@ -213,6 +222,9 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
             max_total_input_tokens=args.max_total_input_tokens,
             max_rounds=args.max_rounds,
             method_trace=llm.method_trace,
+        )
+    if deepread:
+        result.update(
             retrieval=method_config.mode,
             retrieval_top_k=method_config.top_k,
             embedding_api_attempts=0,
@@ -223,6 +235,10 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
                 embedding_provider=info["provider"], embedding_model=info["model"],
                 embedding_api_attempts=info["api_attempts"], embedding_usage={"input_tokens": info["input_tokens"]},
             )
+    elif memagent:
+        result["variant"] = "without_rl"
+        if llm.method_trace.get("preflight", {}).get("known_request_limit_exceeded"):
+            result["would_exceed_input_limit"] = True
     else:
         result["vcl_revision"] = revision
     return result
@@ -259,10 +275,10 @@ def main(argv=None):
     parser.add_argument("--model", help="Override the selected provider's model in live mode.")
     parser.add_argument("--max-input-tokens", type=positive_int, default=DEFAULT_MAX_INPUT_TOKENS)
     parser.add_argument("--max-output-tokens", type=positive_int, default=DEFAULT_MAX_OUTPUT_TOKENS)
-    parser.add_argument("--max-rounds", type=positive_int, default=DEFAULT_MAX_ROUNDS, help="DeepRead round limit.")
+    parser.add_argument("--max-rounds", type=positive_int, help="Round limit (defaults: DeepRead 10, MemAgent 32).")
     parser.add_argument(
         "--max-total-input-tokens", type=positive_int, default=DEFAULT_MAX_TOTAL_INPUT_TOKENS,
-        help="Cumulative DeepRead input-token estimate limit.",
+        help="Cumulative input-token estimate limit for DeepRead and MemAgent.",
     )
     defaults = EmbeddingSettings()
     parser.add_argument("--retrieval", choices=deepread_adapter.RETRIEVAL_MODES, help="DeepRead retrieval (default: bm25).")
@@ -273,10 +289,23 @@ def main(argv=None):
                         help=f"Cumulative indexing and query tokens (default: {defaults.max_input_tokens}).")
     parser.add_argument("--max-embedding-api-attempts", type=positive_int,
                         help=f"Maximum indexing and query requests (default: {defaults.max_api_attempts}).")
+    memory_defaults = memagent_adapter.MemAgentConfig()
+    parser.add_argument("--chunk-size", type=positive_int, help=f"MemAgent chunk tokens (default: {memory_defaults.chunk_size}).")
+    parser.add_argument("--memory-size", type=positive_int,
+                        help=f"MemAgent visible memory tokens (default: {memory_defaults.memory_size}).")
+    parser.add_argument("--max-memory-output-tokens", type=positive_int,
+                        help=f"MemAgent update output budget (default: {memory_defaults.max_memory_output_tokens}).")
     args = parser.parse_args(argv)
 
     if args.live and not args.instance:
         parser.error("--live requires one explicit pilot --instance.")
+    memagent = args.method == "memagent"
+    if not memagent and any((args.chunk_size, args.memory_size, args.max_memory_output_tokens)):
+        parser.error("Chunk and memory options require --method memagent.")
+    args.max_rounds = args.max_rounds or (memagent_adapter.DEFAULT_MAX_ROUNDS if memagent else DEFAULT_MAX_ROUNDS)
+    args.chunk_size = args.chunk_size or memory_defaults.chunk_size
+    args.memory_size = args.memory_size or memory_defaults.memory_size
+    args.max_memory_output_tokens = args.max_memory_output_tokens or memory_defaults.max_memory_output_tokens
     embedding_options = (args.embedding_model, args.embedding_batch_size,
                          args.max_embedding_input_tokens, args.max_embedding_api_attempts)
     if args.method != "deepread" and any((args.retrieval, args.retrieval_top_k, *embedding_options)):
@@ -307,7 +336,7 @@ def main(argv=None):
                 embedding_api_key = api_key if args.provider == "openai" else embedding_key(ROOT / ".env")
         else:
             default_models = {"gemini": DEFAULT_GEMINI_MODEL, "openai": DEFAULT_OPENAI_MODEL}
-            model = args.model or (default_models[args.provider] if args.method == "deepread" else None)
+            model = args.model or (default_models[args.provider] if args.method != "vcl" else None)
             api_key = None
     except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))

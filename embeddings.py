@@ -1,6 +1,5 @@
 """Bounded OpenAI embeddings and the local DeepRead document cache."""
 
-import base64
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -8,13 +7,13 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import perf_counter
-from types import FunctionType
 from zipfile import BadZipFile
 
 import numpy as np
 from openai import APIError
 
 import llm
+import tokenization
 
 
 EMBEDDING_MODELS = {"text-embedding-3-small": 1536, "text-embedding-3-large": 3072}
@@ -25,7 +24,7 @@ DEFAULT_MAX_EMBEDDING_API_ATTEMPTS = 24
 MAX_TEXT_TOKENS = 8192
 MAX_BATCH_TOKENS = 300_000
 MAX_BATCH_ITEMS = 2048
-ENCODING = "cl100k_base"
+ENCODING = tokenization.REFERENCE_ENCODING
 PARAGRAPH_VERSION = "deepread-paragraphs-v1"
 
 
@@ -37,28 +36,10 @@ class EmbeddingError(Exception):
 
 
 def load_tokenizer(path):
-    """Use the pinned tokenizer configuration with a local-only vocabulary reader."""
-    from tiktoken import Encoding
-    from tiktoken_ext.openai_public import cl100k_base
-
-    def local_ranks(_url, expected_hash):
-        try:
-            data = path.read_bytes()
-        except OSError as error:
-            raise EmbeddingError(
-                "embedding_tokenizer_error",
-                f"Prepare the local {ENCODING} vocabulary at {path} using the README instructions.",
-            ) from error
-        if sha256(data).hexdigest() != expected_hash:
-            raise EmbeddingError("embedding_tokenizer_error", f"Unexpected vocabulary SHA-256 at {path}.")
-        return {base64.b64decode(token): int(rank)
-                for token, rank in (line.split() for line in data.splitlines() if line)}
-
-    factory = FunctionType(
-        cl100k_base.__code__, {**cl100k_base.__globals__, "load_tiktoken_bpe": local_ranks},
-        cl100k_base.__name__, cl100k_base.__defaults__, cl100k_base.__closure__,
-    )
-    return Encoding(**factory())
+    try:
+        return tokenization.load_tokenizer(path)
+    except tokenization.TokenizerError as error:
+        raise EmbeddingError("embedding_tokenizer_error", str(error)) from error
 
 
 @dataclass(frozen=True)

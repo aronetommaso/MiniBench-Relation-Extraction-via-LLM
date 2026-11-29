@@ -4,9 +4,11 @@ from types import SimpleNamespace
 from httpx2 import Client, MockTransport, Request, Response
 from openai import APIError, OpenAI
 import pytest
+from tiktoken import Encoding
 
 import benchmark
 import llm
+from methods import memagent_adapter as memagent
 
 
 TEMPLATE = (
@@ -684,3 +686,163 @@ def test_openai_agent_round_and_cumulative_limits(openai_turns, kwargs, expected
     if expected_status == "total_input_budget_exceeded":
         assert client.calls[-1]["api_attempts"] == 0
         assert "opaque" in client.calls[-1]["request"]["input"][2]["encrypted_content"]
+
+
+@pytest.fixture
+def memory_tokenizer(monkeypatch):
+    tokenizer = Encoding(name="memory-fixture", pat_str=r"(?s).", special_tokens={},
+                         mergeable_ranks={bytes([index]): index for index in range(256)})
+    monkeypatch.setattr(memagent, "load_tokenizer", lambda _: tokenizer)
+    return tokenizer
+
+
+MEMORY_TASK = {
+    "dataset": "aoe", "query": "Find the supported measurements.",
+    "columns": [{"name": "result", "about": "The stated result with its units"}],
+}
+MEMORY_DOCS = [
+    {"name": "one.md", "type": "markdown", "text": "FIRST_SOURCE 3 μg."},
+    {"name": "two.md", "type": "markdown", "text": "SECOND_SOURCE 4 kg."},
+]
+
+
+def memory_reply(provider, text, *, state="completed"):
+    if state == "provider_error":
+        return 503, {"error": {"message": "Unavailable", "code": "service_unavailable"}}
+    if provider == "openai":
+        items = [{"id": "rs_memory", "type": "reasoning", "summary": [], "encrypted_content": "REASONING_SENTINEL"}]
+        if state == "refused":
+            items.append({
+                "id": "msg_refusal", "type": "message", "role": "assistant", "status": "completed",
+                "content": [{"type": "refusal", "refusal": "Unavailable."}],
+            })
+        elif state == "unexpected_tool":
+            items.append(output_call("unexpected", "read_section", {"doc_id": "1"}))
+        else:
+            items.append(output_message("msg_text", text))
+        return 200, responses_turn(items, "incomplete" if state == "incomplete" else "completed")
+    message = {
+        "content": text, "reasoning_content": "REASONING_SENTINEL",
+        "extra_content": {"google": {"thought_signature": "SIGNATURE_SENTINEL"}},
+    }
+    if state == "refused":
+        message["refusal"] = "Unavailable."
+    if state == "unexpected_tool":
+        message["tool_calls"] = [structured_call("unexpected", "read_section", {"doc_id": "1"})]
+    finish = "length" if state == "incomplete" else "stop"
+    return 200, completion(message, finish, {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30})
+
+
+def memory_client(provider, **kwargs):
+    model = llm.DEFAULT_OPENAI_MODEL if provider == "openai" else llm.DEFAULT_GEMINI_MODEL
+    return llm.LLM(provider=provider, model=model, api_key=MOCK_KEY, **kwargs)
+
+
+@pytest.mark.parametrize("provider", ["openai", "gemini"])
+def test_memagent_sdk_calls_overwrite_memory_and_remain_stateless(provider, request, memory_tokenizer):
+    requests, replies = request.getfixturevalue(f"{provider}_turns")
+    responses = ("FIRST_MEMORY\n", "SECOND_MEMORY", '{"rows":[]}')
+    replies.extend(memory_reply(provider, text) for text in responses)
+    config = memagent.MemAgentConfig(chunk_size=110, memory_size=32, max_memory_output_tokens=128)
+    client = memory_client(provider, method_config=config, max_output_tokens=512)
+
+    assert memagent.extract(MEMORY_TASK, MEMORY_DOCS, client) == responses[-1]
+    trace = client.method_trace
+    assert trace["termination_reason"] == "final_answer" and trace["processed_chunks"] == 2
+    assert [update["memory_before"] for update in trace["memory_updates"]] == ["No previous memory", responses[0]]
+    assert [update["accepted_memory"] for update in trace["memory_updates"]] == list(responses[:2])
+    assert trace["final_memory"] == responses[1]
+    assert [call["phase"] for call in client.calls] == ["memory_update", "memory_update", "final_generation"]
+    assert [call["round"] for call in client.calls] == [1, 2, 3]
+    assert [call["api_attempts"] for call in client.calls] == [1, 1, 1]
+    assert llm.aggregate_usage(client.calls)["input_tokens"] == 60
+    assert llm.aggregate_usage(client.calls)["total_tokens"] == 90
+
+    payload_key, budget_key = ("input", "max_output_tokens") if provider == "openai" else ("messages", "max_tokens")
+    assert [payload[budget_key] for payload in requests] == [128, 128, 512]
+    assert all([message["role"] for message in payload[payload_key]] == ["system", "user"] for payload in requests)
+    assert all(not {"tools", "previous_response_id", "include", "temperature", "reasoning"} & payload.keys()
+               for payload in requests)
+    if provider == "openai":
+        assert all(payload["store"] is False and payload["truncation"] == "disabled" for payload in requests)
+    assert "FIRST_SOURCE" in requests[0][payload_key][1]["content"]
+    assert "SECOND_SOURCE" in requests[1][payload_key][1]["content"]
+    assert "FIRST_MEMORY" in requests[1][payload_key][1]["content"]
+    final = requests[2][payload_key][1]["content"]
+    assert "SECOND_MEMORY" in final and "Output shape" in final
+    assert all(value not in final for value in ["FIRST_SOURCE", "SECOND_SOURCE", "FIRST_MEMORY", "<section>", "\\boxed"])
+    assert "SENTINEL" not in json.dumps(requests)
+    assert [call["request"] for call in client.calls] == requests
+
+
+@pytest.mark.parametrize("provider", ["openai", "gemini"])
+@pytest.mark.parametrize(("kind", "text", "expected"), [
+    ("completed", "   ", "empty_memory"),
+    ("completed", "123456789", "memory_limit_exceeded"),
+    ("incomplete", "partial", "incomplete"),
+    ("refused", "", "refused"),
+    ("provider_error", "", "provider_error"),
+    ("unexpected_tool", "", "unexpected_tool"),
+])
+def test_memagent_terminal_first_update_stops_following_requests(provider, kind, text, expected, request, memory_tokenizer):
+    requests, replies = request.getfixturevalue(f"{provider}_turns")
+    replies.append(memory_reply(provider, text, state=kind))
+    client = memory_client(provider, method_config=memagent.MemAgentConfig(chunk_size=110, memory_size=8))
+    assert memagent.extract(MEMORY_TASK, MEMORY_DOCS, client) is None
+    trace = client.method_trace
+    assert trace["termination_reason"] == expected
+    assert len(requests) == len(client.calls) == 1 and trace["processed_chunks"] == 0
+    assert trace["final_generation"] is None and trace["final_memory"] is None
+    update, = trace["memory_updates"]
+    assert update["accepted_memory"] is None and update["status"] == expected
+    if expected == "memory_limit_exceeded":
+        assert update["reference_tokens"] == 9 and update["raw_memory"] == text
+
+
+@pytest.mark.parametrize(("limit", "expected"), [
+    ("request", "input_too_large"), ("cumulative", "total_input_budget_exceeded"),
+])
+def test_memagent_rechecks_actual_prompt_after_generating_memory(limit, expected, openai_turns, memory_tokenizer):
+    requests, replies = openai_turns
+    config = memagent.MemAgentConfig(memory_size=4096)
+    client = memory_client("openai", method_config=config)
+    preflight = memagent.plan_instance(
+        MEMORY_TASK, MEMORY_DOCS[:1], client, config, memagent.load_upstream(), memory_tokenizer,
+    ).trace["preflight"]
+    if limit == "request":
+        client.max_input_tokens = max(row["minimum_estimated_input_tokens"] for row in preflight["requests"])
+    else:
+        client.max_total_input_tokens = preflight["minimum_estimated_input_tokens"]
+    replies.append(memory_reply("openai", "x" * 4096))
+    assert memagent.extract(MEMORY_TASK, MEMORY_DOCS[:1], client) is None
+    assert client.method_trace["termination_reason"] == expected
+    assert client.method_trace["processed_chunks"] == 1 and len(requests) == 1
+    assert client.calls[-1]["phase"] == "final_generation" and client.calls[-1]["api_attempts"] == 0
+
+
+def test_memagent_cli_reports_partial_final_without_accepting_it(tmp_path, monkeypatch, gemini_turns, memory_tokenizer):
+    requests, replies = gemini_turns
+    replies.extend([
+        memory_reply("gemini", "visible memory"),
+        memory_reply("gemini", '{"relations":[', state="incomplete"),
+    ])
+    monkeypatch.setattr(benchmark, "live_settings", lambda *args: (llm.DEFAULT_GEMINI_MODEL, MOCK_KEY))
+    monkeypatch.setattr(benchmark, "RESULTS", tmp_path)
+    assert benchmark.main([
+        "--method", "memagent", "--dataset", "docred", "--instance", "docred-dev-0244", "--live",
+    ]) == 1
+    result = json.loads(next(tmp_path.glob("*.jsonl")).read_bytes())
+    assert result["status"] == "incomplete" and result["raw_response"] == '{"relations":['
+    assert result["prediction"] is None and result["usage"]["input_tokens"] == 40
+    assert result["llm_calls"] == result["api_attempts"] == len(requests) == 2
+
+
+def test_independent_request_snapshot_is_immutable(openai_turns):
+    requests, replies = openai_turns
+    replies.append(memory_reply("openai", "visible memory"))
+    client = memory_client("openai")
+    messages = [{"role": "system", "content": "Instructions"}, {"role": "user", "content": "Request"}]
+    assert client.generate(messages, max_output_tokens=100, phase="memory_update") == "visible memory"
+    messages[1]["content"] = "Later edit"
+    assert client.calls[0]["request"] == requests[0]
+    assert client.calls[0]["messages"][1]["content"] == "Request"

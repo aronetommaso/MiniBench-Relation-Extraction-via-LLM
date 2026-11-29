@@ -2,13 +2,12 @@
 
 import builtins
 from functools import cache
-from html import escape
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 
-from prompts import PROMPT_VERSION, SYSTEM_INSTRUCTIONS, task_instructions
+from prompts import PROMPT_VERSION, SYSTEM_INSTRUCTIONS, document_blocks, task_instructions
 
 
 VCL_ROOT = Path(__file__).resolve().parents[1] / "external" / "VCL"
@@ -66,15 +65,7 @@ def load_operator():
 
 
 def _context(documents):
-    blocks = []
-    for index, document in enumerate(documents, start=1):
-        name = escape(document["name"], quote=True)
-        kind = escape(document["type"], quote=True)
-        blocks.append(
-            f'<DOC source_ref="doc-{index}" source_name="{name}" source_type="{kind}">\n'
-            f'{document["text"]}\n</DOC>'
-        )
-    return "Context:\n" + "\n\n".join(blocks)
+    return "Context:\n" + "\n\n".join(block for _, block in document_blocks(documents))
 
 
 def extract(task, documents, llm):
