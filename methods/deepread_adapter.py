@@ -1,7 +1,8 @@
-"""Run the pinned DeepRead agent with local BM25 and contiguous section reading."""
+"""Run the pinned DeepRead agent with local retrieval and contiguous section reading."""
 
 import builtins
 from copy import deepcopy
+from dataclasses import dataclass
 from functools import cache
 from importlib.util import module_from_spec, resolve_name, spec_from_file_location
 import json
@@ -10,6 +11,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from types import FunctionType
 
+from embeddings import EmbeddingError, Embeddings
 from llm import API_URLS
 from prompts import PROMPT_VERSION, SYSTEM_INSTRUCTIONS, task_instructions
 
@@ -17,31 +19,55 @@ from prompts import PROMPT_VERSION, SYSTEM_INSTRUCTIONS, task_instructions
 DEEPREAD_ROOT = Path(__file__).resolve().parents[1] / "external" / "DeepRead"
 DEEPREAD_REVISION = "25360c9f109cdcd29785bbef7e6a36963b50b374"
 DEEPREAD_PROMPT_VERSION = f"deepread-bm25-v2/{PROMPT_VERSION}"
-TOOLS = frozenset({"bm25_search", "read_section"})
+RETRIEVAL_MODES = ("bm25", "vector", "hybrid")
 READ_SECTION_GUIDANCE = (
     "Pass exactly one doc_id and one node_id from the directory or search results to read_section. "
     "Use a separate structured tool call for each node. After a lookup error, use an ID from the returned list."
 )
 AGENT_SETTINGS = {
-    "bm25_topk": 2,
     "neighbor_window": (0, 0),
     "enable_multimodal": False,
-    "enable_vector": False,
-    "enable_hybrid": False,
     "enable_semantic": False,
-    "disable_bm25": False,
     "disable_regex": True,
     "disable_read": False,
     "tool_fallback": False,
     "enable_reasoning": False,
 }
 UPSTREAM_MODULES = (
-    "agent.runner", "agent.llm", "index.markdown_parser", "prompt.system",
+    "agent.runner", "agent.llm", "index.embedding", "index.markdown_parser", "prompt.system",
     "tool.bm25_search", "tool.fallback", "tool.hybrid_search", "tool.read_section",
     "tool.regex_search", "tool.retrieval", "tool.schema", "tool.semantic_retrieval",
     "tool.utils", "tool.vector_search",
 )
 UPSTREAM_PACKAGES = {"agent", "index", "prompt", "tool"}
+
+
+@dataclass(frozen=True)
+class RetrievalConfig:
+    mode: str = "bm25"
+    top_k: int = 2
+    embeddings: Embeddings | None = None
+
+    @property
+    def tool(self):
+        return f"{self.mode}_search"
+
+    @property
+    def prompt_version(self):
+        if self.mode == "bm25":
+            return DEEPREAD_PROMPT_VERSION
+        return f"deepread-{self.mode}-v1/{PROMPT_VERSION}"
+
+    def agent_settings(self):
+        settings = {
+            **AGENT_SETTINGS, f"{self.mode}_topk": self.top_k,
+            "enable_vector": self.mode == "vector", "enable_hybrid": self.mode == "hybrid",
+            "disable_bm25": self.mode != "bm25",
+        }
+        if self.mode == "hybrid":
+            settings.update(hybrid_bm25_weight=0.5, hybrid_vector_weight=0.5,
+                            hybrid_topk_bm25=30, hybrid_topk_vec=30)
+        return settings
 
 
 @cache
@@ -141,7 +167,7 @@ class _AgentStop(BaseException):
         self.error = error
 
 
-def _validate_tool_calls(calls):
+def _validate_tool_calls(calls, tools):
     seen = set()
     if not isinstance(calls, list):
         raise _AgentStop("invalid_tool_call", {"message": "Expected a list of structured tool calls."})
@@ -150,7 +176,7 @@ def _validate_tool_calls(calls):
         if not isinstance(function, dict) or call.get("type") != "function":
             raise _AgentStop("invalid_tool_call", {"message": "Expected a structured function call."})
         name = function.get("name")
-        if not isinstance(name, str) or name not in TOOLS:
+        if not isinstance(name, str) or name not in tools:
             raise _AgentStop("unexpected_tool", {"message": f"DeepRead tool is not enabled: {name!r}"})
         identifier = call.get("id")
         if not isinstance(identifier, str) or not identifier or identifier in seen:
@@ -158,7 +184,7 @@ def _validate_tool_calls(calls):
         seen.add(identifier)
 
 
-def _scripted_turn(index, answer, messages):
+def _scripted_turn(index, answer, messages, search_tool):
     round_index = sum(message["role"] == "assistant" for message in messages)
     calls = []
     if round_index == 0:
@@ -169,7 +195,7 @@ def _scripted_turn(index, answer, messages):
         if set(first_paragraphs) != set(index.nodes_by_doc):
             raise _AgentStop("input_error", {"message": "No searchable text in a source document."})
         calls = [
-            ("bm25_search", {"query": " ".join(paragraph["tokens"][:4]), "scope": "doc", "doc_id": doc_id})
+            (search_tool, {"query": " ".join(paragraph["tokens"][:4]), "scope": "doc", "doc_id": doc_id})
             for doc_id, paragraph in first_paragraphs.items()
         ]
     elif round_index == 1:
@@ -179,7 +205,7 @@ def _scripted_turn(index, answer, messages):
             result = json.loads(message["content"])
             hits = result.get("results")
             if not hits:
-                raise _AgentStop("extraction_error", {"message": "Scripted BM25 returned no hits."})
+                raise _AgentStop("extraction_error", {"message": f"Scripted {search_tool} returned no hits."})
             reference = hits[0]["ref"]
             start = reference["paragraph_indexes"][0]
             calls.append(("read_section", {
@@ -203,12 +229,64 @@ def _scripted_turn(index, answer, messages):
     }]}
 
 
+def _prepare_vector_index(index, config):
+    modules = load_upstream()
+    module = modules["index.embedding"]
+    embeddings = config.embeddings
+    if embeddings is None:
+        raise EmbeddingError("embedding_input_error", "Configure an embedding client for Vector or Hybrid.")
+
+    def build(corpus, directory, transport):
+        build_embeddings = _with_globals(module.build_embeddings, http_embed=transport)
+        return build_embeddings(
+            corpus, output_dir=directory, basename="document", embedding_model=embeddings.settings.model,
+            embedding_batch_size=embeddings.settings.batch_size, embed_base_url=API_URLS["openai"], embed_api_key=None,
+        )["vector_store"]
+
+    try:
+        embeddings.prepare_index(index, module.extract_embedding_inputs, build, DEEPREAD_REVISION)
+    except OSError as error:
+        raise EmbeddingError("embedding_cache_error", str(error)) from error
+
+    def query_embeddings(*, inputs, **_):
+        try:
+            return embeddings.embed(inputs, phase="query")
+        except EmbeddingError as error:
+            raise _AgentStop(error.status, error.details) from error
+
+    vector_search = _with_globals(modules["tool.vector_search"].vector_search, http_embeddings=query_embeddings)
+
+    def require_result(result):
+        if not result["ok"]:
+            raise _AgentStop("retrieval_error", {"message": result["error"]})
+        return result
+
+    def vector(**options):
+        return require_result(vector_search(index, **options))
+
+    index.vector_search = vector
+    if config.mode == "hybrid":
+        bm25 = index.bm25_search
+
+        def hybrid_bm25(**options):
+            return require_result(bm25(**options))
+
+        index.bm25_search = hybrid_bm25
+
+
 def extract(task, documents, llm):
     """Execute the original agent loop and return the provider's final or partial text."""
     index, sources = build_index(task, documents)
+    config = llm.method_config or RetrievalConfig()
+    settings = config.agent_settings()
+    allowed_tools = {config.tool, "read_section"}
     events = []
     trace = {
-        "configuration": {**AGENT_SETTINGS, "max_rounds": llm.max_rounds},
+        "configuration": {**settings, "retrieval": config.mode, "retrieval_top_k": config.top_k,
+                          "max_rounds": llm.max_rounds},
+        "upstream_agent": "agent.runner.run_agent",
+        "upstream_search": f"tool.{config.tool}.{config.tool}",
+        "prompt_version": config.prompt_version,
         "source_documents": sources,
         "directory": index.overview(),
         "events": events,
@@ -251,12 +329,12 @@ def extract(task, documents, llm):
 
     def transport(*, payload, **_):
         tools = payload["tools"]
-        if {tool["function"]["name"] for tool in tools} != TOOLS:
+        if {tool["function"]["name"] for tool in tools} != allowed_tools:
             raise _AgentStop("unexpected_tool", {"message": "DeepRead advertised an unexpected tool schema."})
         simulate = None
         if llm.simulated_response is not None:
             def simulate(messages):
-                return _scripted_turn(index, llm.simulated_response, messages)
+                return _scripted_turn(index, llm.simulated_response, messages, config.tool)
 
         try:
             response = llm.chat(payload["messages"], tools, simulate=simulate)
@@ -267,7 +345,7 @@ def extract(task, documents, llm):
         call = llm.calls[-1]
         if response is None:
             raise _AgentStop(call["status"], call["error"])
-        _validate_tool_calls(response["choices"][0]["message"].get("tool_calls") or [])
+        _validate_tool_calls(response["choices"][0]["message"].get("tool_calls") or [], allowed_tools)
         return response
 
     run = _with_globals(
@@ -275,10 +353,19 @@ def extract(task, documents, llm):
         build_system_prompt=build_system_prompt,
     )
     try:
+        if config.mode != "bm25":
+            _prepare_vector_index(index, config)
+            # Only the local hooks handle authentication. A sentinel prevents
+            # upstream from consulting its separate embedding environment.
+            settings.update(embedding_model=config.embeddings.settings.model, embed_api_key="local-transport",
+                            embed_base_url=API_URLS["openai"])
         run(
-            model=llm.model, base_url=API_URLS["gemini"], doc_index=index, user_question=task_instructions(task),
-            logger=logger, max_rounds=llm.max_rounds, **AGENT_SETTINGS,
+            model=llm.model, base_url=API_URLS[llm.provider], doc_index=index, user_question=task_instructions(task),
+            logger=logger, max_rounds=llm.max_rounds, **settings,
         )
+    except EmbeddingError as error:
+        trace.update(termination_reason=error.status, error=error.details)
+        logger.log("agent_stopped", reason=error.status, error=error.details)
     except _AgentStop as error:
         trace.update(termination_reason=error.status, error=error.error)
         if llm.calls and "status" not in llm.calls[-1]:
@@ -290,4 +377,6 @@ def extract(task, documents, llm):
             trace["error"] = {"message": "DeepRead exhausted its rounds without a final answer."}
 
     trace["executed_rounds"] = sum(event["event"] == "llm_request" for event in events)
+    if config.embeddings is not None:
+        trace["embeddings"] = config.embeddings.summary()
     return llm.calls[-1].get("raw_response") if llm.calls else None

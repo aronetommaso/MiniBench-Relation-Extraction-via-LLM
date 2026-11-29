@@ -9,9 +9,11 @@ import sys
 from tempfile import NamedTemporaryFile
 from time import perf_counter
 
+from embeddings import EMBEDDING_MODELS, MAX_BATCH_ITEMS, Embeddings, EmbeddingSettings
 from llm import (
     CHAT_INPUT_ESTIMATOR, DEFAULT_GEMINI_MODEL, DEFAULT_MAX_INPUT_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS,
-    DEFAULT_MAX_ROUNDS, DEFAULT_MAX_TOTAL_INPUT_TOKENS, INPUT_ESTIMATOR, LLM, aggregate_usage, live_settings,
+    DEFAULT_MAX_ROUNDS, DEFAULT_MAX_TOTAL_INPUT_TOKENS, DEFAULT_OPENAI_MODEL, INPUT_ESTIMATOR,
+    LLM, aggregate_usage, embedding_key, live_settings,
 )
 from methods import deepread_adapter, vcl_adapter
 from prompts import DOCRED_QUERY, OUTPUT_KEYS, validate_prediction
@@ -20,6 +22,7 @@ from prompts import DOCRED_QUERY, OUTPUT_KEYS, validate_prediction
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 RESULTS = ROOT / "results"
+CACHE = ROOT / "cache"
 DATASETS = {"docred": ("relation_extraction", "id"), "aoe": ("table_extraction", "record_id")}
 MENTION_FIELDS = ("name", "pos", "sent_id", "type")
 METHODS = {
@@ -115,11 +118,21 @@ def parse_prediction(task, raw):
     return "success", prediction, None
 
 
-def run_instance(args, directory, id_key, split, record, model, api_key):
+def run_instance(args, directory, id_key, split, record, model, api_key, embedding_api_key=None):
     started = perf_counter()
     extract, revision, prompt_version = METHODS[args.method]
     deepread = args.method == "deepread"
     simulated = None if args.live else json.dumps({OUTPUT_KEYS[args.dataset]: []})
+    method_config = None
+    embeddings = None
+    if deepread:
+        if args.embedding_settings is not None:
+            embeddings = Embeddings(
+                args.embedding_settings, api_key=embedding_api_key, simulated=not args.live,
+                cache_dir=CACHE / "embeddings", tokenizer_path=CACHE / "tokenizers" / "cl100k_base.tiktoken",
+            )
+        method_config = deepread_adapter.RetrievalConfig(args.retrieval, args.retrieval_top_k, embeddings)
+        prompt_version = method_config.prompt_version
     llm = LLM(
         model=model,
         api_key=api_key,
@@ -129,6 +142,7 @@ def run_instance(args, directory, id_key, split, record, model, api_key):
         max_output_tokens=args.max_output_tokens,
         max_rounds=args.max_rounds,
         max_total_input_tokens=args.max_total_input_tokens,
+        method_config=method_config,
     )
     raw = prediction = None
     error = None
@@ -199,7 +213,16 @@ def run_instance(args, directory, id_key, split, record, model, api_key):
             max_total_input_tokens=args.max_total_input_tokens,
             max_rounds=args.max_rounds,
             method_trace=llm.method_trace,
+            retrieval=method_config.mode,
+            retrieval_top_k=method_config.top_k,
+            embedding_api_attempts=0,
         )
+        if embeddings is not None:
+            info = llm.method_trace.get("embeddings") or embeddings.summary()
+            result.update(
+                embedding_provider=info["provider"], embedding_model=info["model"],
+                embedding_api_attempts=info["api_attempts"], embedding_usage={"input_tokens": info["input_tokens"]},
+            )
     else:
         result["vcl_revision"] = revision
     return result
@@ -241,20 +264,50 @@ def main(argv=None):
         "--max-total-input-tokens", type=positive_int, default=DEFAULT_MAX_TOTAL_INPUT_TOKENS,
         help="Cumulative DeepRead input-token estimate limit.",
     )
+    defaults = EmbeddingSettings()
+    parser.add_argument("--retrieval", choices=deepread_adapter.RETRIEVAL_MODES, help="DeepRead retrieval (default: bm25).")
+    parser.add_argument("--retrieval-top-k", type=positive_int, help="DeepRead search hits (default: 2).")
+    parser.add_argument("--embedding-model", choices=EMBEDDING_MODELS, help=f"Embedding model (default: {defaults.model}).")
+    parser.add_argument("--embedding-batch-size", type=positive_int, help=f"Maximum inputs per batch (default: {defaults.batch_size}).")
+    parser.add_argument("--max-embedding-input-tokens", type=positive_int,
+                        help=f"Cumulative indexing and query tokens (default: {defaults.max_input_tokens}).")
+    parser.add_argument("--max-embedding-api-attempts", type=positive_int,
+                        help=f"Maximum indexing and query requests (default: {defaults.max_api_attempts}).")
     args = parser.parse_args(argv)
 
     if args.live and not args.instance:
         parser.error("--live requires one explicit pilot --instance.")
-    if args.method == "deepread" and args.provider != "gemini":
-        parser.error("DeepRead uses Gemini Chat Completions. Select --provider gemini.")
+    embedding_options = (args.embedding_model, args.embedding_batch_size,
+                         args.max_embedding_input_tokens, args.max_embedding_api_attempts)
+    if args.method != "deepread" and any((args.retrieval, args.retrieval_top_k, *embedding_options)):
+        parser.error("Retrieval and embedding options require --method deepread.")
+    args.retrieval = args.retrieval or "bm25"
+    args.retrieval_top_k = args.retrieval_top_k or 2
+    args.embedding_settings = None
+    if args.retrieval == "bm25":
+        if any(embedding_options):
+            parser.error("Embedding options require --retrieval vector or hybrid.")
+    else:
+        if args.embedding_batch_size is not None and args.embedding_batch_size > MAX_BATCH_ITEMS:
+            parser.error(f"--embedding-batch-size must be at most {MAX_BATCH_ITEMS}.")
+        args.embedding_settings = EmbeddingSettings(
+            model=args.embedding_model or defaults.model,
+            batch_size=args.embedding_batch_size or defaults.batch_size,
+            max_input_tokens=args.max_embedding_input_tokens or defaults.max_input_tokens,
+            max_api_attempts=args.max_embedding_api_attempts or defaults.max_api_attempts,
+        )
     directory, id_key = DATASETS[args.dataset]
     directory = DATA / directory
+    embedding_api_key = None
     try:
         records = select_records(directory, id_key, args.instance, args.split, args.live)
         if args.live:
             model, api_key = live_settings(ROOT / ".env", args.model, args.provider)
+            if args.embedding_settings is not None:
+                embedding_api_key = api_key if args.provider == "openai" else embedding_key(ROOT / ".env")
         else:
-            model = args.model or (DEFAULT_GEMINI_MODEL if args.method == "deepread" else None)
+            default_models = {"gemini": DEFAULT_GEMINI_MODEL, "openai": DEFAULT_OPENAI_MODEL}
+            model = args.model or (default_models[args.provider] if args.method == "deepread" else None)
             api_key = None
     except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))
@@ -268,13 +321,14 @@ def main(argv=None):
         suffix=".jsonl", dir=RESULTS, delete=False,
     ) as stream:
         for split, record in records:
-            result = run_instance(args, directory, id_key, split, record, model, api_key)
+            result = run_instance(args, directory, id_key, split, record, model, api_key, embedding_api_key)
             stream.write(json.dumps(result, ensure_ascii=False, allow_nan=False) + "\n")
             estimate = result["estimated_input_tokens"]
             size = f" | {estimate:,} estimated input tokens" if estimate is not None else ""
             if result["would_exceed_input_limit"]:
                 size += " | above input limit"
-            print(f'{result["instance_id"]} | {result["status"]}{size} | {result["api_attempts"]} API attempts')
+            extra = f' | {result["embedding_api_attempts"]} embedding API attempts' if "embedding_model" in result else ""
+            print(f'{result["instance_id"]} | {result["status"]}{size} | {result["api_attempts"]} API attempts{extra}')
             if result["error"]:
                 print(json.dumps(result["error"], ensure_ascii=True), file=sys.stderr)
             ok &= result["status"] in {"dry_run", "success"}

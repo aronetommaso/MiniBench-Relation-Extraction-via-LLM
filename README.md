@@ -123,39 +123,87 @@ If 3.1 is unavailable for your project, rerun the command with `--model gemini-3
 
 The default limits are 120,000 estimated input tokens and 4,096 output tokens. Before sending a live request, the runner prints the model, rendered UTF-8 size, input estimate, and output limit. It estimates input tokens using `ceil(UTF-8 bytes / 4)` over the roles and content of every rendered message. The estimate includes instructions, schema, and documents, and can differ from the provider's tokenizer count. Oversized prompts are preserved in the local trace and rejected before an API attempt. The client sends the complete prompt with SDK retries disabled. Actual usage and the local estimate appear in separate fields. Gemini uses the provider's sampling defaults. The OpenAI Responses path sends temperature zero for the supported configurations listed in the client. [Responses API](https://developers.openai.com/api/reference/python/resources/responses/methods/create)
 
-## Milestone 3 — DeepRead-BM25
+## Milestones 3–3.1 — DeepRead
 
-DeepRead uses the original `run_agent()`, `build_system_prompt()`, `DocIndex`, `parse_markdown_to_corpus()`, `bm25_search()`, and `read_section()` at commit `25360c9f109cdcd29785bbef7e6a36963b50b374`. It starts from a directory of nodes and reads evidence through local tools. VCL sends the full source context in a single call. Both methods use the same inference allowlist, task contracts, and output validation. The shared prompt is now `structured-extraction-en-v2`. It describes DocRED relation fields without a concrete example triple. The earlier VCL v1 runs remain useful as technical smoke tests. Use v2 for comparisons. [Pinned DeepRead source](https://github.com/Zhanli-Li/DeepRead/tree/25360c9f109cdcd29785bbef7e6a36963b50b374) · [DeepRead paper](https://arxiv.org/abs/2602.05014)
+The adapter calls the original `run_agent()`, system prompt builder, Markdown parser, search tools and `read_section()` at DeepRead commit `25360c9f109cdcd29785bbef7e6a36963b50b374`. The agent starts with a directory of source nodes. DocRED has one node with one numbered sentence per paragraph. AOE keeps the parser's section hierarchy, table text and paragraph order. The adapter preserves Markdown lines with recognized images as text, including captions and links. All modes use the `structured-extraction-en-v2` task instructions, inference allowlist and structural output checks. [Pinned DeepRead source](https://github.com/Zhanli-Li/DeepRead/tree/25360c9f109cdcd29785bbef7e6a36963b50b374)
 
-The two tools exposed to Gemini are `bm25_search` with at most two hits and `read_section` with an inclusive start and exclusive end. DeepRead uses `(doc_id, node_id)` coordinates and keeps paragraph order. DocRED has one node with one numbered sentence per paragraph. AOE retains original Markdown titles, section hierarchy, tables, and source filenames under ordered document IDs. The original parser normalizes heading levels and paragraph boundaries. Its image branch ordinarily keeps the alternative text and loses surrounding inline text. The adapter instead preserves recognized image lines as literal text, including captions and links, without fetching images. The BM25 configuration disables neighbor expansion and uses lexical retrieval in place of the embedding and reranking setup from the paper.
+| Configuration | Agent tools | Retrieval |
+|---|---|---|
+| DeepRead-BM25 (default) | `bm25_search`, `read_section` | Original lexical search |
+| DeepRead-Vector | `vector_search`, `read_section` | Original cosine search over OpenAI paragraph embeddings |
+| DeepRead-Hybrid | `hybrid_search`, `read_section` | Original score normalization and fusion, 30 candidates per branch with weights 0.5 and 0.5 |
 
-The shared client sends DeepRead messages and function schemas through Gemini Chat Completions with the model's sampling defaults. It preserves tool IDs, parallel call order, and Gemini thought signatures from the provider's response. DeepRead supports Gemini in this milestone. VCL also supports OpenAI Responses. Input estimates use UTF-8 bytes divided by four and rounded up. For DeepRead this covers the complete serialized payload in every round, including prior messages, tool arguments and results, and tool schemas. Defaults are 120,000 per-request input tokens, 250,000 cumulative input tokens, 4,096 output tokens per round, and 10 rounds. Budget violations and terminal provider errors stop the loop. Requests use zero automatic retries. Provider usage stays separate from estimates and missing usage stays unknown. [Gemini function calling compatibility](https://aistudio.google.com/docs/openai#function-calling) · [Thought signatures](https://aistudio.google.com/docs/thought-signatures?generate-content=true)
+Set `--retrieval bm25|vector|hybrid` and `--retrieval-top-k` (default 2). ReadSection takes one document ID and one node ID per call. An invalid ID returns the valid IDs for that lookup. These are variants of the same DeepRead architecture. The paper's semantic retrieval pipeline includes a reranker that is outside this milestone. Use the same generation model across methods in final comparisons and record the retrieval and embedding settings. [DeepRead paper](https://arxiv.org/abs/2602.05014)
 
-The JSONL contains immutable request snapshots, per-call usage, the aggregate instance fields, and `method_trace` with the directory, source map, upstream events, tool results, and termination reason. It records both the method revision and the benchmark Git revision, plus whether the working tree is dirty. In the offline DocRED example, directory node `(1, 1)` is **Charles Quef** with six paragraphs. Round 1 finds paragraphs 0 and 1 via BM25. Round 2 reads both with ReadSection. Round 3 returns the simulated JSON. In AOE, the two documents have 17 and 12 nodes. The simulator searches each document in round 1 and reads within both in round 2. All seven pilot instances complete in three simulated rounds with zero API attempts. These traces verify the execution path. Their placeholder predictions are for testing.
+### Providers and accounting
 
-DeepRead's `deepread-bm25-v2` prompt asks for one document ID and one node ID per ReadSection call. After a lookup error, the adapter returns the original error with the exact valid node IDs for that document, or the valid document IDs if the document is unknown. The shared output parser accepts plain JSON or a single Markdown code block containing JSON. It keeps the original response in `raw_response` and applies the same JSON and schema checks to both formats.
+Gemini remains the default generation provider, with `GEMINI_KEY` and optional `GEMINI_MODEL`. The Chat Completions path preserves tool IDs, parallel call order and thought signatures. The OpenAI path uses Responses with `store=False`, truncation disabled, and explicit chronological replay of output items and tool results. It preserves encrypted reasoning items and the original function call IDs. Set `OPENAI_MODEL` or pass `--model gpt-6-luna` for OpenAI generation. Vector and Hybrid use OpenAI embeddings with either generation provider. OpenAI credentials come from `OPENAI_API_KEY` or `OPEN_AI_KEY`, with environment variables searched before `.env`. BM25 uses zero embedding requests. [Gemini compatibility](https://aistudio.google.com/docs/openai#function-calling) · [OpenAI function calling](https://developers.openai.com/api/docs/guides/function-calling) · [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)
+
+The generation limits are 120,000 estimated input tokens per request, 250,000 cumulative estimated input tokens, 4,096 output tokens per request and 10 rounds. DeepRead estimates request input as `ceil(serialized UTF-8 bytes / 4)`. The estimate includes schemas, history, and any replayed encrypted reasoning. The JSONL fields `llm_calls`, `api_attempts` and `usage` cover generation. `embedding_api_attempts`, `embedding_usage` and `method_trace.embeddings` report indexing and query embedding counts, latency, cache events and errors. Provider usage stays unknown when a contribution is missing. Results include request snapshots, retrieval settings, tool search scores and paragraph coordinates. Live execution requires one explicit pilot ID. Automatic retries are disabled. Configure and enforce a spending limit before final experiments.
+
+### Prepare the local embedding tokenizer
+
+Vector and Hybrid use `tiktoken==0.14.0` and the same `cl100k_base` encoding for `text-embedding-3-small` (default, 1,536 dimensions) and `text-embedding-3-large` (3,072 dimensions). Run this preparation once from the project root. Subsequent tokenizer loads read only the verified local file. BM25 does not need this file. [Embedding tokenizer and dimensions](https://developers.openai.com/api/docs/guides/embeddings) · [Official vocabulary checksum](https://github.com/openai/tiktoken/blob/main/tiktoken_ext/openai_public.py)
+
+```powershell
+& .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+$tokenizerDir = Join-Path (Get-Location) 'cache\tokenizers'
+New-Item -ItemType Directory -Path $tokenizerDir -Force | Out-Null
+$vocabulary = Join-Path $tokenizerDir 'cl100k_base.tiktoken'
+if (-not (Test-Path -LiteralPath $vocabulary)) {
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken' -OutFile $vocabulary
+}
+$expectedSha = '223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7'
+if ((Get-FileHash -LiteralPath $vocabulary -Algorithm SHA256).Hash -ne $expectedSha) {
+    throw 'The local vocabulary failed the SHA-256 check.'
+}
+```
+
+The client counts each embedding input with `encode_ordinary()` before sending it. It checks 8,192 tokens per text, 2,048 inputs and 300,000 tokens per request. The default `--embedding-batch-size` is 32. `--max-embedding-input-tokens` defaults to 100,000 counted tokens and `--max-embedding-api-attempts` to 24 requests. Both budgets cover indexing and query requests together. Oversized input and provider failures stop the selected variant. [Embeddings request limits](https://developers.openai.com/api/reference/resources/embeddings/methods/create)
+
+Live document vectors are cached in `cache/embeddings/` as atomically written NumPy files. Each key includes a hash of the exact embedding texts, local coordinates, model, dimensions, tokenizer, preprocessing version and DeepRead revision. The cache restores current document IDs when assembling the index. Compatible Vector and Hybrid runs and different generation providers share document vectors. Query embeddings are generated on demand. Dry runs use synthetic vectors and keep the live cache untouched.
+
+### Corpus token inspection
+
+The counts use the original `extract_embedding_inputs()` text, including DocRED sentence numbering. Indexing totals include repeated document references.
+
+| Dataset | Split | Paragraphs | Indexing tokens | Largest paragraph | Over 8,192 tokens |
+|---|---|---:|---:|---:|---:|
+| DocRED | Pilot | 32 | 1,214 | 92 | 0 |
+| DocRED | Test | 253 | 8,728 | 104 | 0 |
+| AOE | Pilot | 264 | 30,536 | 1,235 | 0 |
+| AOE | Test | 4,960 | 453,840 | 8,510 | 1 |
+
+The seven pilots total 31,750 indexing tokens for a cold cache. For the full corpus the theoretical total is 494,318. With a reusable per-document cache, the total for instances within the per-paragraph limit is 447,225 tokens. These counts cover indexing. Search queries depend on the agent run.
+
+The only oversized paragraph is in AOE test instance `medical_antibiotics-14-00365_table1_0_en`, at `(doc_id=5, node_id=8, paragraph_index=0)`. The paragraph stays intact and Vector and Hybrid reject the instance before sending any request. The other seven paragraphs previously flagged by the byte threshold are within the model limit.
 
 ### Offline verification
 
-From the project root, run the tests and the complete pilot splits. NumPy and Requests are direct dependencies of the DeepRead modules and are pinned in `requirements.txt`. DeepRead uses its local whitespace token-count fallback for the directory.
+The pytest suite uses local tokenizer fixtures and mocked SDK transports. Pilot dry runs use the verified local vocabulary for Vector and Hybrid. They run the original search and ReadSection tools and record simulated final JSON.
 
-~~~powershell
+```powershell
 & .\.venv\Scripts\python.exe -m pip check
 & .\.venv\Scripts\python.exe -m pytest tests/ -q
-& .\.venv\Scripts\python.exe .\benchmark.py --method deepread --dataset docred --split pilot --dry-run
-& .\.venv\Scripts\python.exe .\benchmark.py --method deepread --dataset aoe --split pilot --dry-run
-~~~
+foreach ($dataset in 'docred','aoe') {
+    foreach ($retrieval in 'bm25','vector','hybrid') {
+        & .\.venv\Scripts\python.exe .\benchmark.py --method deepread --dataset $dataset --split pilot --retrieval $retrieval --dry-run
+        if ($LASTEXITCODE -ne 0) { throw "Dry run failed for $dataset / $retrieval" }
+    }
+}
+```
 
-For a representative dry run, replace `--split pilot` with `--instance docred-dev-0244` or `--instance academic_PMD_1_en`, respectively.
+In the Vector trace for `docred-dev-0244`, 212 document tokens and 9 query tokens precede the ReadSection call for paragraph 5 of node 1. In the Hybrid trace for `academic_PMD_1_en`, the index covers 21,035 tokens, and ReadSection reads node 1, paragraph 0 in each of the two documents. The scores and outputs in these traces use synthetic vectors or scripted responses.
 
-### Manual Gemini smoke tests
+### Manual OpenAI smoke tests
 
-Use `GEMINI_KEY` from the existing environment or `.env`. Each live run requires a single explicit pilot ID. To check the shorter input first, run DocRED before AOE.
+Run from the project root after setting an OpenAI API key. Vector and Hybrid also need the prepared local vocabulary.
 
-~~~powershell
-& .\.venv\Scripts\python.exe .\benchmark.py --method deepread --dataset docred --instance docred-dev-0244 --provider gemini --model gemini-3.1-flash-lite --max-rounds 10 --live
-& .\.venv\Scripts\python.exe .\benchmark.py --method deepread --dataset aoe --instance academic_PMD_1_en --provider gemini --model gemini-3.1-flash-lite --max-rounds 10 --live
-~~~
+```powershell
+& .\.venv\Scripts\python.exe .\benchmark.py --method deepread --dataset docred --instance docred-dev-0244 --retrieval bm25 --provider openai --model gpt-6-luna --live
+& .\.venv\Scripts\python.exe .\benchmark.py --method deepread --dataset docred --instance docred-dev-0244 --retrieval vector --provider openai --model gpt-6-luna --embedding-model text-embedding-3-small --live
+& .\.venv\Scripts\python.exe .\benchmark.py --method deepread --dataset aoe --instance academic_PMD_1_en --retrieval hybrid --provider openai --model gpt-6-luna --embedding-model text-embedding-3-small --live
+```
 
 ## Method repositories inspected
 

@@ -85,6 +85,7 @@ def test_loads_both_key_aliases_without_changing_dotenv(tmp_path, monkeypatch, k
     assert llm.live_settings(dotenv, "from-cli") == ("from-cli", "standard-environment-key")
     monkeypatch.delenv("OPENAI_API_KEY")
     assert llm.live_settings(dotenv) == ("from-process", "alias-environment-key")
+    assert llm.embedding_key(dotenv) == "alias-environment-key"
 
 
 def test_missing_credentials_and_model_errors(tmp_path, monkeypatch):
@@ -453,17 +454,6 @@ def test_total_usage_keeps_missing_contributions_unknown():
     assert all(value is None for value in llm.aggregate_usage(calls).values())
 
 
-def test_cli_rejects_deepread_openai_before_loading_credentials(monkeypatch, capsys):
-    def forbidden(*args):
-        pytest.fail("An unsupported combination must be rejected before credentials are loaded.")
-
-    monkeypatch.setattr(benchmark, "live_settings", forbidden)
-    with pytest.raises(SystemExit) as error:
-        benchmark.main([*DEEPREAD_CLI, "--provider", "openai", "--live"])
-    assert error.value.code == 2
-    assert "Select --provider gemini" in capsys.readouterr().err
-
-
 def test_original_agent_round_trip_through_mocked_gemini(tmp_path, monkeypatch, gemini_turns):
     requests, replies = gemini_turns
     metadata = {"google": {"thought_signature": "signed-bm25-turn"}}
@@ -537,3 +527,160 @@ def test_original_agent_recovers_from_an_invalid_aoe_node_id(tmp_path, monkeypat
     assert section["ref"] == {"doc_id": "2", "node_id": "6", "paragraph_indexes": [0]}
     assert section["paragraphs"]
     assert "hint" not in section
+
+
+@pytest.fixture
+def openai_turns(monkeypatch):
+    requests, replies = [], []
+
+    def transport(request):
+        assert request.url.host == "api.openai.com"
+        assert request.url.path == "/v1/responses"
+        requests.append(json.loads(request.content))
+        assert replies, "Unexpected OpenAI request after the scripted responses"
+        code, payload = replies.pop(0)
+        return Response(code, json=payload)
+
+    def sdk(**options):
+        assert options["max_retries"] == 0 and options["api_key"] == MOCK_KEY
+        return OpenAI(**options, http_client=Client(transport=MockTransport(transport)))
+
+    monkeypatch.setattr(llm, "OpenAI", sdk)
+    return requests, replies
+
+
+def responses_turn(output, status="completed"):
+    return {
+        "id": "resp_test", "object": "response", "created_at": 0, "model": "gpt-6-luna",
+        "status": status, "output": output, "error": None,
+        "incomplete_details": {"reason": "max_output_tokens"} if status == "incomplete" else None,
+        "usage": {
+            "input_tokens": 20, "output_tokens": 10, "total_tokens": 30,
+            "input_tokens_details": {"cached_tokens": 1}, "output_tokens_details": {"reasoning_tokens": 3},
+        },
+    }
+
+
+def output_message(identifier, text, phase="final_answer"):
+    return {
+        "id": identifier, "type": "message", "role": "assistant", "phase": phase, "status": "completed",
+        "content": [{"type": "output_text", "text": text, "annotations": []}],
+    }
+
+
+def output_call(identifier, name, arguments):
+    return {
+        "id": f"fc_{identifier}", "type": "function_call", "call_id": f"call_{identifier}",
+        "name": name, "arguments": json.dumps(arguments), "status": "completed",
+    }
+
+
+def docred_agent_input():
+    directory = benchmark.DATA / "relation_extraction"
+    _, record = benchmark.select_records(directory, "id", "docred-dev-0244", None, False)[0]
+    return benchmark.prepare_input("docred", record, directory)
+
+
+def test_original_agent_round_trip_through_openai_responses(openai_turns):
+    requests, replies = openai_turns
+    reasoning = {
+        "id": "rs_first", "type": "reasoning", "summary": [],
+        "encrypted_content": "opaque-encrypted-reasoning",
+    }
+    first = [
+        reasoning,
+        output_message("msg_thinking", "I'll inspect the two references.", "commentary"),
+        output_call("search", "bm25_search", {"query": "Charles", "scope": "full"}),
+        output_call("read_one", "read_section", {"doc_id": "1", "node_id": "1", "start_paragraph": 0, "end_paragraph": 2}),
+    ]
+    second = [output_call(
+        "read_two", "read_section", {"doc_id": "1", "node_id": "1", "start_paragraph": 2, "end_paragraph": 4},
+    )]
+    final = '{"relations":[]}'
+    replies.extend([
+        (200, responses_turn(first)), (200, responses_turn(second)),
+        (200, responses_turn([output_message("msg_final", final)])),
+    ])
+    client = llm.LLM(provider="openai", model=llm.DEFAULT_OPENAI_MODEL, api_key=MOCK_KEY)
+    task, documents = docred_agent_input()
+
+    assert benchmark.deepread_adapter.extract(task, documents, client) == final
+    assert client.method_trace["termination_reason"] == "final_answer"
+    assert client.method_trace["executed_rounds"] == 3 and len(requests) == 3
+    assert all(request["truncation"] == "disabled" and request["store"] is False for request in requests)
+    assert all(request["include"] == ["reasoning.encrypted_content"] for request in requests)
+    assert all(request["parallel_tool_calls"] is True and request["tool_choice"] == "auto" for request in requests)
+    assert all(not {"temperature", "reasoning", "previous_response_id", "messages"} & request.keys()
+               for request in requests)
+    assert {tool["name"] for tool in requests[0]["tools"]} == {"bm25_search", "read_section"}
+    assert all(tool["type"] == "function" and tool["strict"] is False
+               and "parameters" in tool and "function" not in tool for tool in requests[0]["tools"])
+    assert requests[1]["input"][2:6] == first
+    assert requests[2]["input"][:-2] == requests[1]["input"]
+    assert requests[2]["input"][-2] == second[0]
+    assert [item["call_id"] for item in requests[2]["input"] if item.get("type") == "function_call_output"] == [
+        "call_search", "call_read_one", "call_read_two",
+    ]
+    for item in requests[2]["input"]:
+        if item.get("type") == "function_call_output":
+            assert json.loads(item["output"])["ok"] is True
+    assert client.calls[0]["request"] == requests[0] and client.calls[1]["request"] == requests[1]
+    assert len(client.calls[0]["messages"]) == 2 and client.calls[0]["response_output"] == first
+    assert llm.aggregate_usage(client.calls) == {
+        "input_tokens": 60, "output_tokens": 30, "total_tokens": 90, "cached_tokens": 3, "reasoning_tokens": 9,
+    }
+
+
+def test_deepread_cli_supports_openai(tmp_path, monkeypatch, openai_turns):
+    requests, replies = openai_turns
+    replies.append((200, responses_turn([output_message("msg_answer", '{"relations":[]}')])))
+    monkeypatch.setattr(benchmark, "live_settings", lambda *args: (llm.DEFAULT_OPENAI_MODEL, MOCK_KEY))
+    monkeypatch.setattr(benchmark, "RESULTS", tmp_path)
+    assert benchmark.main([*DEEPREAD_CLI, "--provider", "openai", "--live"]) == 0
+    run = json.loads(next(tmp_path.glob("*.jsonl")).read_bytes())
+    assert len(requests) == run["api_attempts"] == 1
+    assert run["status"] == "success" and run["retrieval"] == "bm25"
+    assert run["embedding_api_attempts"] == 0 and run["usage"]["total_tokens"] == 30
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected_status"),
+    [
+        ((503, {"error": {"message": "Unavailable", "code": "unavailable"}}), "provider_error"),
+        ((200, responses_turn([output_message("msg_partial", "{}")], "incomplete")), "incomplete"),
+        ((200, responses_turn([{
+            "id": "msg_refusal", "type": "message", "role": "assistant", "status": "completed",
+            "content": [{"type": "refusal", "refusal": "Request refused."}],
+        }])), "refused"),
+        ((200, responses_turn([output_call("disabled", "vector_search", {"query": "Charles"})])), "unexpected_tool"),
+    ],
+)
+def test_openai_agent_terminal_responses_do_not_execute_tools_or_retry(openai_turns, reply, expected_status):
+    requests, replies = openai_turns
+    replies.append(reply)
+    client = llm.LLM(provider="openai", model=llm.DEFAULT_OPENAI_MODEL, api_key=MOCK_KEY)
+    task, documents = docred_agent_input()
+    benchmark.deepread_adapter.extract(task, documents, client)
+    assert client.method_trace["termination_reason"] == expected_status
+    assert not any(event["event"] == "tool_result" for event in client.method_trace["events"])
+    assert len(requests) == client.calls[0]["api_attempts"] == 1
+
+
+@pytest.mark.parametrize(("kwargs", "expected_status"), [
+    ({"max_total_input_tokens": 3_000}, "total_input_budget_exceeded"),
+    ({"max_rounds": 1}, "max_rounds_reached"),
+])
+def test_openai_agent_round_and_cumulative_limits(openai_turns, kwargs, expected_status):
+    requests, replies = openai_turns
+    replies.append((200, responses_turn([
+        {"id": "rs_limit", "type": "reasoning", "summary": [], "encrypted_content": "opaque" * 1000},
+        output_call("read", "read_section", {"doc_id": "1", "node_id": "1", "start_paragraph": 0, "end_paragraph": 2}),
+    ])))
+    client = llm.LLM(provider="openai", model=llm.DEFAULT_OPENAI_MODEL, api_key=MOCK_KEY, **kwargs)
+    task, documents = docred_agent_input()
+    benchmark.deepread_adapter.extract(task, documents, client)
+    assert client.method_trace["termination_reason"] == expected_status
+    assert len(requests) == 1
+    if expected_status == "total_input_budget_exceeded":
+        assert client.calls[-1]["api_attempts"] == 0
+        assert "opaque" in client.calls[-1]["request"]["input"][2]["encrypted_content"]
