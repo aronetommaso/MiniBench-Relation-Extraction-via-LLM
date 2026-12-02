@@ -240,6 +240,7 @@ class Observer:
             effective = min(value for value in (self.ledger.deadline, self.instance_deadline, deadline, perf_counter() + timeout) if value is not None)
             reservation, input_cap, output_cap = self.ledger.reserve(kind, provider, payload, call.get("counted_input_tokens"))
         except CampaignStop as error:
+            call.update(status=error.status, error={"message": str(error)})
             self.emit("dispatch_blocked", {"reason": str(error)}, status=error.status, phase=phase, call_id=call_id, parent=self.parents[call_id])
             raise
         intent = {"call_id": call_id, "kind": kind, "provider": provider, "requested_model": payload["model"],

@@ -235,7 +235,11 @@ def request_text(provider, api_key, payload, timeout):
     result = {}
     try:
         response = request_payload(provider, api_key, payload, timeout)
-        _text_result(provider, response, result, api_key)
+        usage = _billable_usage(provider, response)
+        try:
+            _text_result(provider, response, result, api_key)
+        finally:
+            result["usage"] = usage
     except APIError as error:
         result.update(status="request_timeout" if isinstance(error, APITimeoutError) else "provider_error",
                       error=api_error_details(error, api_key))
@@ -244,18 +248,28 @@ def request_text(provider, api_key, payload, timeout):
     return result
 
 
-def observed_response(provider, response):
-    """Receipt data for the host journal before method-specific parsing."""
+def _billable_usage(provider, response):
+    """Preserve provider usage fields used by the campaign ledger."""
     if provider == "gemini":
-        raw = response.get("usage") or {}
-        usage = ({"input_tokens": raw.get("prompt_tokens"), "output_tokens": raw.get("completion_tokens"),
-                  "total_tokens": raw.get("total_tokens"), "cached_tokens": (raw.get("prompt_tokens_details") or {}).get("cached_tokens"),
-                  "cache_write_tokens": (raw.get("prompt_tokens_details") or {}).get("cache_write_tokens"),
-                  "reasoning_tokens": (raw.get("completion_tokens_details") or {}).get("reasoning_tokens")} if isinstance(raw, dict) and raw else None)
-        return usage, response.get("model"), {k: response[k] for k in ("id", "choices", "error") if k in response}
+        raw = response.get("usage")
+        if not isinstance(raw, dict) or not raw:
+            return None
+        details = raw.get("prompt_tokens_details") or {}
+        return {"input_tokens": raw.get("prompt_tokens"), "output_tokens": raw.get("completion_tokens"),
+                "total_tokens": raw.get("total_tokens"), "cached_tokens": details.get("cached_tokens"),
+                "cache_write_tokens": details.get("cache_write_tokens"),
+                "reasoning_tokens": (raw.get("completion_tokens_details") or {}).get("reasoning_tokens")}
     usage = _usage(response)
     if usage is not None:
         usage["cache_write_tokens"] = getattr(getattr(response.usage, "input_tokens_details", None), "cache_write_tokens", None)
+    return usage
+
+
+def observed_response(provider, response):
+    """Receipt data for the host journal before method-specific parsing."""
+    usage = _billable_usage(provider, response)
+    if provider == "gemini":
+        return usage, response.get("model"), {k: response[k] for k in ("id", "choices", "error") if k in response}
     output = [item.model_dump(mode="json") for item in response.output]
     return usage, response.model, {"id": response.id, "status": response.status, "output": output}
 

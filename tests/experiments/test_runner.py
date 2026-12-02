@@ -335,3 +335,54 @@ def test_actual_adapter_journal_survives_interruption(method, cut, tmp_path, mon
         assert completed[0][1]["accepted_memory"]
     assert strict_json(prediction_path(root, run, "a0001").read_bytes())["execution_state"] == "interrupted"
     assert not prediction_path(root, run, "a0002").exists()
+
+
+def test_rlm_supervisor_reconciles_cache_writes_and_propagates_budget_stop(tmp_path, monkeypatch):
+    dispatched = []
+
+    def handle(request):
+        dispatched.append(json.loads(request.content))
+        return Response(200, json={
+            "id": "synthetic-rlm-receipt", "model": "gpt-6-luna", "object": "response", "status": "completed",
+            "output": [{"type": "message", "id": "message", "role": "assistant", "status": "completed",
+                        "content": [{"type": "output_text", "text": "Result", "annotations": []}]}],
+            "usage": {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120,
+                      "input_tokens_details": {"cached_tokens": 20, "cache_write_tokens": 10},
+                      "output_tokens_details": {"reasoning_tokens": 9}},
+        })
+
+    monkeypatch.setattr(llm, "OpenAI", lambda **kw: OpenAI(**kw, http_client=Client(transport=MockTransport(handle))))
+    journal = Journal(tmp_path, "run", "a0001")
+    billing = profile() | {"cache_write_rate": "3"}
+    ledger = Ledger(LIMITS | {"max_cost_usd": "0.316384"}, pricing_table(price_config(billing)))
+    observer = Observer(journal, ledger, {"run_id": "run"}, live=True)
+    transport = rlm_client.SupervisedTransport(observer=observer)
+    transport.process = object()
+
+    class Pipe:
+        def send_bytes(self, frame):
+            request = json.loads(frame)
+            self.response = llm.request_text("openai", "fixture", request["payload"], 5) | {"api_attempts": 1}
+
+        def recv_bytes(self, _max_bytes):
+            return json.dumps(self.response).encode("utf-8")
+
+    transport.connection = Pipe()
+    monkeypatch.setattr(rlm_client, "bounded_io", lambda operation, *_: operation())
+    agent = llm.LLM(model="gpt-6-luna", api_key="fixture", observer=observer)
+    trace = {"root_iterations": []}
+    governor = rlm_client.Governor(agent, rlm_client.RLMConfig(), trace, "Leaf", transport=transport)
+    history = [{"role": "system", "content": "System"}, {"role": "user", "content": "Question"}]
+
+    assert governor.root(history) == "Result"
+    assert ledger.held == 0
+    assert ledger.reconciled == Decimal("0.00026")
+    outcome, = ledger.outcomes.values()
+    assert outcome["usage"]["cache_write_tokens"] == 10
+    assert outcome["cost_usd"] == "0.00026"
+    with pytest.raises(CampaignStop) as blocked:
+        governor.root(history)
+    assert blocked.value.status == "campaign_cost_limit"
+    assert len(dispatched) == 1
+    assert trace["root_iterations"][-1]["status"] == "campaign_cost_limit"
+    assert journal.read()[-1][0]["status"] == "campaign_cost_limit"

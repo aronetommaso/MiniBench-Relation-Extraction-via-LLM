@@ -246,7 +246,8 @@ class Governor:
         finally:
             if len(self.llm.calls) >= self.root_call_id:
                 call = self.llm.calls[self.root_call_id - 1]
-                event.update(status=call["status"], response=call.get("raw_response"))
+                if "status" in call:
+                    event.update(status=call["status"], response=call.get("raw_response"))
 
     def leaf(self, prompts, model, deadline, timeout_status, cell):
         self.check()
