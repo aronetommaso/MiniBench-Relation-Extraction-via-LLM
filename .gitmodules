@@ -10,3 +10,6 @@
 	path = external/MemAgent
 	url = https://github.com/BytedTsinghua-SIA/MemAgent.git
 	branch = main
+[submodule "external/RLM"]
+	path = external/RLM
+	url = https://github.com/alexzhang13/rlm.git

@@ -15,7 +15,8 @@ from llm import (
     DEFAULT_MAX_ROUNDS, DEFAULT_MAX_TOTAL_INPUT_TOKENS, DEFAULT_OPENAI_MODEL, INPUT_ESTIMATOR,
     LLM, aggregate_usage, embedding_key, live_settings,
 )
-from methods import deepread_adapter, memagent_adapter, vcl_adapter
+from methods import deepread_adapter, memagent_adapter, rlm_adapter, vcl_adapter
+from methods.rlm_runtime.client import DEFAULT_MAX_ROUNDS as RLM_MAX_ROUNDS
 from prompts import DOCRED_QUERY, OUTPUT_KEYS, validate_prediction
 from tokenization import VOCABULARY_FILE
 
@@ -30,6 +31,7 @@ METHODS = {
     "vcl": (vcl_adapter.extract, vcl_adapter.VCL_REVISION, vcl_adapter.VCL_PROMPT_VERSION),
     "deepread": (deepread_adapter.extract, deepread_adapter.DEEPREAD_REVISION, deepread_adapter.DEEPREAD_PROMPT_VERSION),
     "memagent": (memagent_adapter.extract, memagent_adapter.MEMAGENT_REVISION, memagent_adapter.MEMAGENT_PROMPT_VERSION),
+    "rlm": (rlm_adapter.extract, rlm_adapter.REVISION, rlm_adapter.RLM_PROMPT_VERSION),
 }
 
 
@@ -125,7 +127,8 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
     extract, revision, prompt_version = METHODS[args.method]
     deepread = args.method == "deepread"
     memagent = args.method == "memagent"
-    multi_call = deepread or memagent
+    rlm = args.method == "rlm"
+    multi_call = deepread or memagent or rlm
     simulated = None if args.live else json.dumps({OUTPUT_KEYS[args.dataset]: []})
     method_config = None
     embeddings = None
@@ -142,6 +145,8 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
             chunk_size=args.chunk_size, memory_size=args.memory_size,
             max_memory_output_tokens=args.max_memory_output_tokens, tokenizer_path=CACHE / "tokenizers" / VOCABULARY_FILE,
         )
+    elif rlm:
+        method_config = args.rlm_config
     llm = LLM(
         model=model,
         api_key=api_key,
@@ -212,7 +217,8 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
     if multi_call:
         result.update(
             reported_model=next(
-                (turn["reported_model"] for turn in reversed(llm.calls) if turn.get("reported_model")), None
+                (turn["reported_model"] for turn in reversed(llm.calls)
+                 if turn.get("reported_model") and (not rlm or turn.get("phase") == "rlm_root")), None
             ),
             usage=aggregate_usage(llm.calls),
             input_utf8_bytes=sum(turn["input_utf8_bytes"] for turn in llm.calls if turn.get("input_accepted")),
@@ -238,6 +244,13 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
     elif memagent:
         result["variant"] = "without_rl"
         if llm.method_trace.get("preflight", {}).get("known_request_limit_exceeded"):
+            result["would_exceed_input_limit"] = True
+    elif rlm:
+        sub_model = method_config.resolve(args.provider, model)
+        result.update(
+            variant="depth_1", sub_model=sub_model, model_policy="homogeneous" if sub_model == model else "heterogeneous",
+        )
+        if status == "input_too_large":
             result["would_exceed_input_limit"] = True
     else:
         result["vcl_revision"] = revision
@@ -275,10 +288,11 @@ def main(argv=None):
     parser.add_argument("--model", help="Override the selected provider's model in live mode.")
     parser.add_argument("--max-input-tokens", type=positive_int, default=DEFAULT_MAX_INPUT_TOKENS)
     parser.add_argument("--max-output-tokens", type=positive_int, default=DEFAULT_MAX_OUTPUT_TOKENS)
-    parser.add_argument("--max-rounds", type=positive_int, help="Round limit (defaults: DeepRead 10, MemAgent 32).")
+    parser.add_argument("--max-rounds", type=positive_int,
+                        help="Generation limit (defaults: DeepRead 10, MemAgent 32, RLM 30 total calls).")
     parser.add_argument(
         "--max-total-input-tokens", type=positive_int, default=DEFAULT_MAX_TOTAL_INPUT_TOKENS,
-        help="Cumulative input-token estimate limit for DeepRead and MemAgent.",
+        help="Cumulative input-token estimate limit for DeepRead, MemAgent and RLM.",
     )
     defaults = EmbeddingSettings()
     parser.add_argument("--retrieval", choices=deepread_adapter.RETRIEVAL_MODES, help="DeepRead retrieval (default: bm25).")
@@ -295,14 +309,30 @@ def main(argv=None):
                         help=f"MemAgent visible memory tokens (default: {memory_defaults.memory_size}).")
     parser.add_argument("--max-memory-output-tokens", type=positive_int,
                         help=f"MemAgent update output budget (default: {memory_defaults.max_memory_output_tokens}).")
+    rlm_defaults = rlm_adapter.RLMConfig()
+    rlm_options = ("sub_model", "max_iterations", "max_subcalls", "max_subcall_output_tokens",
+                   "request_timeout", "cell_timeout", "timeout")
+    group = parser.add_argument_group("RLM options")
+    group.add_argument("--rlm-sub-model", help="Leaf model from the selected provider (default: root model).")
+    for field in rlm_options[1:]:
+        group.add_argument(f"--rlm-{field.replace('_', '-')}", type=positive_int,
+                           help=f"RLM {field.replace('_', ' ')} (default: {getattr(rlm_defaults, field)}).")
     args = parser.parse_args(argv)
 
     if args.live and not args.instance:
         parser.error("--live requires one explicit pilot --instance.")
     memagent = args.method == "memagent"
+    rlm = args.method == "rlm"
     if not memagent and any((args.chunk_size, args.memory_size, args.max_memory_output_tokens)):
         parser.error("Chunk and memory options require --method memagent.")
-    args.max_rounds = args.max_rounds or (memagent_adapter.DEFAULT_MAX_ROUNDS if memagent else DEFAULT_MAX_ROUNDS)
+    if not rlm and any(getattr(args, f"rlm_{field}") is not None for field in rlm_options):
+        parser.error("RLM options require --method rlm.")
+    if rlm:
+        args.rlm_config = rlm_adapter.RLMConfig(**{
+            field: value for field in rlm_options if (value := getattr(args, f"rlm_{field}")) is not None
+        })
+    round_defaults = {"memagent": memagent_adapter.DEFAULT_MAX_ROUNDS, "rlm": RLM_MAX_ROUNDS}
+    args.max_rounds = args.max_rounds or round_defaults.get(args.method, DEFAULT_MAX_ROUNDS)
     args.chunk_size = args.chunk_size or memory_defaults.chunk_size
     args.memory_size = args.memory_size or memory_defaults.memory_size
     args.max_memory_output_tokens = args.max_memory_output_tokens or memory_defaults.max_memory_output_tokens
@@ -338,6 +368,8 @@ def main(argv=None):
             default_models = {"gemini": DEFAULT_GEMINI_MODEL, "openai": DEFAULT_OPENAI_MODEL}
             model = args.model or (default_models[args.provider] if args.method != "vcl" else None)
             api_key = None
+        if rlm:
+            args.rlm_config.resolve(args.provider, model)
     except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))
 

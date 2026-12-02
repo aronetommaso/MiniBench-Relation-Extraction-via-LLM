@@ -272,6 +272,68 @@ Live execution requires one explicit pilot ID, the verified local vocabulary and
 & .\.venv\Scripts\python.exe .\benchmark.py --method memagent --dataset docred --instance docred-dev-0244 --provider gemini --model gemini-3.1-flash-lite --live
 ```
 
+## Milestone 5 — Recursive Language Models depth 1
+
+The root model explores the serialized documents in a persistent Python REPL and chooses how to decompose the task. It may send selected evidence to independent leaf LLM requests and aggregate their results in Python. A successful cell submits a JSON string through `answer["content"]` and `answer["ready"] = True`. The complete numbered DocRED sentences or AOE Markdown enter the REPL as `context`. The initial root request includes the shared extraction task and context counts. Final predictions are checked by the shared output validator. [RLM paper](https://arxiv.org/html/2512.24601v3)
+
+The adapter verifies the source blobs at upstream commit `e11f1a8f8ee4490686e16dd6463233abe08a07eb` and runs the original `RLM.completion()`. It keeps the upstream loop, code-block and iteration formatting, and in-memory logger. A subclass replaces the environment and model dispatch, adds actual context metadata, and stops on exhaustion. The benchmark uses a networkless Docker REPL, sequential leaf requests, explicit JSON submission, and shared input and call limits. The compact root prompt, including generic protocol examples and exhaustive coverage instructions, and the general-purpose leaf prompt are in [the adapter](methods/rlm_adapter.py). The shared `structured-extraction-en-v2` task contract is used only for the final prediction. [Pinned RLM source](https://github.com/alexzhang13/rlm/tree/e11f1a8f8ee4490686e16dd6463233abe08a07eb)
+
+### Prepare the isolated worker
+
+Initialize the pinned submodules, install the existing project requirements, and use a local Docker Linux/amd64 engine. On Windows this was verified on Docker Desktop with WSL2. Prepare the image explicitly once. RLM checks the local engine and image before any provider call. Execution uses `--pull=never`. If Docker cannot be reached or the image is missing, the CLI reports `sandbox_unavailable`.
+
+```powershell
+git submodule update --init --recursive
+& .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+docker info --format '{{.OSType}}/{{.Architecture}}'
+$rlmImage = 'docker.io/library/python@sha256:0f6686ddd2ccdb042d2b5b15f1cc6f015b2fdf5dc159fcccd9d4ad9d70904898'
+docker pull --platform linux/amd64 $rlmImage
+```
+
+Each instance gets a fresh unprivileged container with a read-only root, no network, no host mounts or environment forwarding, 1 CPU, 1 GiB RAM, 64 processes and a 64 MiB writable tmpfs. Docker attaches the host controller to binary stdio without a TTY. A 4-byte length prefix is checked before reading the UTF-8 JSON frame, with a 1 MiB body limit. The controller checks framing, message state, model routing, deadlines and budgets independently of the worker. Cell feedback is capped at 8,000 characters and final submissions at 256 KiB. Failed cells restore the previous answer. The host skips every remaining block of a turn after a successful submission. A subsequent terminal failure invalidates the run.
+
+### Models, limits and traces
+
+OpenAI accepts `gpt-6-luna` and `gpt-6.2-sol`. Gemini accepts `gemini-3.1-flash-lite` and `gemini-3.5-flash-lite`. The selected provider applies to the whole instance. The leaf inherits the root by default, or accepts an explicit `--rlm-sub-model` from the same provider. Results identify homogeneous and heterogeneous runs. Requests preserve the project's sampling policy. Root history is explicit visible text and leaf requests are independent. OpenAI uses stateless Responses and Gemini uses Chat Completions. This text-only variant omits opaque reasoning and signatures from its replay.
+
+| Option | Default |
+|---|---:|
+| `--rlm-max-iterations` / `--rlm-max-subcalls` | 10 root / 20 leaf |
+| `--max-rounds` | 30 root and leaf calls combined |
+| `--max-input-tokens` / `--max-total-input-tokens` | 120,000 per request / 250,000 per instance |
+| `--max-output-tokens` / `--rlm-max-subcall-output-tokens` | 4,096 each |
+| `--rlm-request-timeout` / `--rlm-cell-timeout` / `--rlm-timeout` | 60 s / 120 s / 600 s |
+
+Budgets use `ceil(serialized UTF-8 bytes / 4)` for input estimates. Every leaf batch is checked before any of its requests is sent. Its elements count separately and run sequentially. The request deadline observes the remaining cell and instance time. A trusted host subprocess supervises the shared SDK request and the controller can stop it independently of the SDK timeout. Provider requests have zero automatic retries. If a timeout occurs after dispatch, reported usage may be unknown.
+
+Local JSONL records `variant=depth_1`, effective limits, prompt hashes, root and leaf request payloads, parent call IDs, REPL feedback and truncation, explicit submission and termination. Estimated input and provider usage are separate. Usage summaries are available by phase and model. Dry-run tokens are estimates only.
+
+### Offline verification
+
+Run the integration tests with the Docker prerequisite required and execute the seven pilot records with both providers. This runs the actual upstream loop and the real worker, with scripted responses at the shared client boundary. In each pilot the root probes the context, issues two leaf requests from a Python loop, then uses persistent findings to submit a simulated JSON result. Every provider request is simulated. The frame audit can be reproduced by iterating both splits with `benchmark.prepare_input()`, then passing `serialize_context(documents)` to `init_frame()` in the RLM worker module. The largest initial frame measured 293,503 bytes including the prefix, across all 49 instances.
+
+```powershell
+& .\.venv\Scripts\python.exe -m pip check
+$env:MINIBENCH_REQUIRE_RLM_DOCKER = '1'
+& .\.venv\Scripts\python.exe -m pytest tests/ -q
+foreach ($provider in 'gemini','openai') {
+    foreach ($dataset in 'docred','aoe') {
+        & .\.venv\Scripts\python.exe .\benchmark.py --method rlm --dataset $dataset --split pilot --provider $provider --dry-run
+        if ($LASTEXITCODE -ne 0) { throw "RLM dry run failed for $dataset / $provider" }
+    }
+}
+```
+
+### Manual smoke tests
+
+Live RLM requires one explicit pilot ID and the selected provider key, using the existing environment or local `.env`. A model may stop early, miss evidence or exceed a budget. A run succeeds only with an explicit valid submission. Use homogeneous backbones in the main comparison and report any heterogeneous settings separately.
+
+```powershell
+& .\.venv\Scripts\python.exe .\benchmark.py --method rlm --dataset aoe --instance academic_PMD_1_en --provider openai --model gpt-6-luna --live
+& .\.venv\Scripts\python.exe .\benchmark.py --method rlm --dataset docred --instance docred-dev-0244 --provider gemini --model gemini-3.1-flash-lite --live
+& .\.venv\Scripts\python.exe .\benchmark.py --method rlm --dataset aoe --instance academic_PMD_1_en --provider openai --model gpt-6.2-sol --rlm-sub-model gpt-6-luna --live
+```
+
 ## Method repositories inspected
 
 DeepRead publishes an official Markdown entry point and BM25 retrieval. MemAgent publishes a quickstart and its original RL checkpoints. Using a shared LLM later will reproduce the MemAgent workflow with that backbone. Reproducing the original RL experiment requires the original checkpoints. [DeepRead](https://github.com/Zhanli-Li/DeepRead) · [MemAgent](https://github.com/BytedTsinghua-SIA/MemAgent)

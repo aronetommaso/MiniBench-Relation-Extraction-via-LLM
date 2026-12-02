@@ -8,7 +8,7 @@ import re
 from time import perf_counter
 
 from dotenv import dotenv_values
-from openai import APIError, OpenAI
+from openai import APIError, APITimeoutError, OpenAI
 
 
 DEFAULT_MAX_INPUT_TOKENS = 120_000
@@ -199,6 +199,51 @@ def _openai_result(response, call, api_key):
     return response.output_text
 
 
+def request_payload(provider, api_key, payload, timeout=None):
+    """Send one provider request. The caller owns accounting and deadlines."""
+    options = {} if timeout is None else {"timeout": timeout}
+    with OpenAI(api_key=api_key, base_url=API_URLS[provider], max_retries=0, **options) as client:
+        if provider == "gemini":
+            response = client.chat.completions.with_raw_response.create(**payload)
+            body = response.http_response.json()
+            if not isinstance(body, dict):
+                raise ValueError("Expected a JSON object from Gemini.")
+            return body
+        return client.responses.create(**payload)
+
+
+def _text_result(provider, response, call, api_key):
+    if provider == "gemini":
+        raw = _gemini_result(response, call)
+        choices = response.get("choices")
+        choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+        message = choice.get("message")
+        unexpected_tool = choice.get("finish_reason") in {"tool_calls", "function_call"} or (
+            isinstance(message, dict) and (message.get("tool_calls") or message.get("function_call"))
+        )
+    else:
+        raw = _openai_result(response, call, api_key)
+        unexpected_tool = any(item.type not in {"message", "reasoning"} for item in response.output)
+    if unexpected_tool and call["status"] not in {"refused", "incomplete"}:
+        call.update(status="unexpected_tool", error={"message": "Text generation received a tool call."})
+    call["raw_response"] = raw
+    return raw if call["status"] == "completed" else None
+
+
+def request_text(provider, api_key, payload, timeout):
+    """One bounded SDK attempt for a trusted supervisor process."""
+    result = {}
+    try:
+        response = request_payload(provider, api_key, payload, timeout)
+        _text_result(provider, response, result, api_key)
+    except APIError as error:
+        result.update(status="request_timeout" if isinstance(error, APITimeoutError) else "provider_error",
+                      error=api_error_details(error, api_key))
+    except (ValueError, TypeError, AttributeError) as error:
+        result.update(status="provider_error", error={"message": safe_error(error, api_key)})
+    return result
+
+
 def _openai_envelope(content, items):
     calls = [
         {"id": item["call_id"], "type": "function",
@@ -275,25 +320,18 @@ class LLM:
             f"maximum output {call['max_output_tokens']:,} tokens",
             flush=True,
         )
-        with OpenAI(api_key=self._api_key, base_url=API_URLS[self.provider], max_retries=0) as client:
-            started = perf_counter()
-            call["api_attempts"] = 1
-            try:
-                if self.provider == "gemini":
-                    response = client.chat.completions.with_raw_response.create(**payload)
-                    body = response.http_response.json()
-                    if not isinstance(body, dict):
-                        raise ValueError("Expected a JSON object from Gemini.")
-                    return body
-                return client.responses.create(**payload)
-            except APIError as error:
-                call.update(status="provider_error", error=api_error_details(error, self._api_key))
-                return None
-            except ValueError as error:
-                call.update(status="provider_error", error={"message": safe_error(error, self._api_key)})
-                return None
-            finally:
-                call["latency_seconds"] = perf_counter() - started
+        started = perf_counter()
+        call["api_attempts"] = 1
+        try:
+            return request_payload(self.provider, self._api_key, payload)
+        except APIError as error:
+            call.update(status="provider_error", error=api_error_details(error, self._api_key))
+            return None
+        except ValueError as error:
+            call.update(status="provider_error", error={"message": safe_error(error, self._api_key)})
+            return None
+        finally:
+            call["latency_seconds"] = perf_counter() - started
 
     def _restore_assistant_history(self, messages):
         for index, message in enumerate(messages):
@@ -372,10 +410,10 @@ class LLM:
         proposed_total = self.accepted_input_tokens + estimate
         call.update(
             round=len(self.calls), request=payload, max_total_input_tokens=self.max_total_input_tokens,
-            cumulative_estimated_input_tokens=self.accepted_input_tokens,
+            cumulative_estimated_input_tokens=self.accepted_input_tokens, requested_model=payload["model"],
         )
         if self.provider == "openai":
-            call["sampling_settings"] = _sampling_settings(self.model)
+            call["sampling_settings"] = _sampling_settings(payload["model"])
         if call["round"] > self.max_rounds:
             call.update(status="max_rounds_reached", error={"message": "The maximum number of rounds was reached."})
         elif call["would_exceed_input_limit"]:
@@ -408,49 +446,53 @@ class LLM:
                 return self._agent_reply(response, sent, call, simulated=simulate is not None)
         return None
 
-    def text_request(self, messages, max_output_tokens):
+    def text_request(self, messages, max_output_tokens, *, model=None):
         """Build the provider payload for an independent text request."""
+        model = self.model if model is None else model
         if self.provider == "gemini":
-            return {"model": self.model, "messages": messages, "max_tokens": max_output_tokens}
+            return {"model": model, "messages": messages, "max_tokens": max_output_tokens}
         return {
-            "model": self.model, "input": messages, "max_output_tokens": max_output_tokens,
-            "truncation": "disabled", "store": False, **_sampling_settings(self.model),
+            "model": model, "input": messages, "max_output_tokens": max_output_tokens,
+            "truncation": "disabled", "store": False, **_sampling_settings(model),
         }
 
     def generate(self, messages, *, max_output_tokens, phase, simulate=None):
         """Send a bounded stateless turn and record the provider's visible text."""
         if [message["role"] for message in messages] != ["system", "user"]:
             raise ValueError("Stateless generation expects one system message and one user message.")
+        return self.generate_text(messages, max_output_tokens=max_output_tokens, phase=phase, simulate=simulate)
+
+    def generate_text(self, messages, *, max_output_tokens, phase, simulate=None, model=None,
+                      transport=None, deadline=None, metadata=None):
+        """Bounded text generation with explicit visible history and no native tools."""
+        if (
+            len(messages) < 2 or messages[0].get("role") != "system" or messages[-1].get("role") != "user"
+            or any(message.get("role") not in {"user", "assistant"} for message in messages[1:])
+            or any(set(message) != {"role", "content"} or not isinstance(message["content"], str)
+                   for message in messages)
+        ):
+            raise ValueError("Text generation requires a system message and plain-text user/assistant history.")
         if self.simulated_response is not None and simulate is None:
             raise ValueError("Simulated generation requires scripted text.")
         sent = deepcopy(messages)
-        payload = self.text_request(sent, max_output_tokens)
+        payload = self.text_request(sent, max_output_tokens, model=model)
         call = self._bounded_call(sent, payload, max_output_tokens=max_output_tokens, simulated=simulate is not None)
-        call["phase"] = phase
+        call.update(phase=phase, **(metadata or {}))
         if not call.get("input_accepted"):
             return None
         if simulate is not None:
             call.update(status="completed", raw_response=simulate)
             return simulate
-
+        if transport is not None:
+            started = perf_counter()
+            try:
+                # The trusted transport marks the attempt at its dispatch boundary.
+                call.update(transport(self.provider, self._api_key, payload, deadline, call))
+            finally:
+                call["latency_seconds"] = perf_counter() - started
+            return call.get("raw_response") if call["status"] == "completed" else None
         response = self._request(call, payload)
-        if response is None:
-            return None
-        if self.provider == "gemini":
-            raw = _gemini_result(response, call)
-            choices = response.get("choices")
-            choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
-            message = choice.get("message")
-            unexpected_tool = choice.get("finish_reason") in {"tool_calls", "function_call"} or (
-                isinstance(message, dict) and (message.get("tool_calls") or message.get("function_call"))
-            )
-        else:
-            raw = _openai_result(response, call, self._api_key)
-            unexpected_tool = any(item.type not in {"message", "reasoning"} for item in response.output)
-        if unexpected_tool and call["status"] not in {"refused", "incomplete"}:
-            call.update(status="unexpected_tool", error={"message": "Stateless generation received a tool call."})
-        call["raw_response"] = raw
-        return raw if call["status"] == "completed" else None
+        return _text_result(self.provider, response, call, self._api_key) if response is not None else None
 
     def invoke(self, prompt, state):
         messages = render_messages(prompt, state)
