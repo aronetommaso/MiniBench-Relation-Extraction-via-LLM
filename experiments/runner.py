@@ -31,45 +31,9 @@ def locate(path):
 
 
 def validate_freeze(plan):
-    freeze = plan["pilot_freeze"]
-    required = {"schema_version", "pilot_experiment_id", "pilot_manifest_sha256", "dataset_snapshots", "conditions_sha256",
-                "pricing_sha256", "test_limits", "evaluation_protocol", "evaluation_config_sha256", "analysis_config_sha256"}
-    if not isinstance(freeze, dict) or set(freeze) - (required | {"calibration"}) or required - set(freeze) or freeze["schema_version"] != "pilot-freeze-v1":
-        raise ValueError("live tests require a valid pilot-freeze-v1 artifact")
-    for field in ("dataset_snapshots", "conditions_sha256", "pricing_sha256"):
-        if freeze[field] != plan[field]:
-            raise ValueError(f"pilot freeze mismatch: {field}")
-    if freeze["test_limits"] != plan["resource_limits"]:
-        raise ValueError("pilot freeze mismatch: test limits")
-    if any(not isinstance(freeze[k], str) or not re.fullmatch(r"[0-9a-f]{64}", freeze[k])
-           for k in ("evaluation_config_sha256", "analysis_config_sha256", "pilot_manifest_sha256")):
-        raise ValueError("invalid freeze artifact digest")
-    if freeze["evaluation_protocol"] not in {"full-schema-deterministic-v1", "full-schema-calibrated-v1"}:
-        raise ValueError("freeze must name a supported primary AOE protocol")
-    if freeze["evaluation_protocol"] == "full-schema-calibrated-v1":
-        calibration = freeze.get("calibration")
-        if (not isinstance(calibration, dict) or calibration.get("passed") is not True
-                or not isinstance(calibration.get("report_path"), str)
-                or not re.fullmatch(r"[0-9a-f]{64}", str(calibration.get("report_sha256")))):
-            raise ValueError("hybrid primary requires a recorded passed calibration")
-    pilot = experiment_root(freeze["pilot_experiment_id"])
-    if freeze["evaluation_protocol"] == "full-schema-calibrated-v1":
-        report = evaluate.child_path(pilot, calibration["report_path"]).read_bytes()
-        if digest_bytes(report) != calibration["report_sha256"] or strict_json(report).get("passed") is not True:
-            raise ValueError("the referenced calibration report was not verified")
-    contents = (pilot / "experiment_manifest.json").read_bytes()
-    if digest_bytes(contents) != freeze["pilot_manifest_sha256"]:
-        raise ValueError("pilot manifest digest differs from the freeze")
-    prior = strict_json(contents)
-    if (prior.get("run_mode") != "live" or prior.get("split") != "pilot" or prior.get("conditions_sha256") != plan["conditions_sha256"]
-            or prior.get("dataset_snapshots") != plan["dataset_snapshots"] or prior.get("pricing_sha256") != plan["pricing_sha256"]):
-        raise ValueError("pilot manifest does not prove a matching live pilot")
-    from types import SimpleNamespace
+    from .freeze import validate_bound_freeze
 
-    runs, *_ = evaluate.load_runs(SimpleNamespace(experiment=pilot, synthetic=False, method=None, instance_id=None, run_id=None))
-    if (len(runs) != len(prior["planned_runs"]) or len(runs) != prior.get("pilot_full_matrix_count")
-            or any(raw["status"] in evaluate.PENDING or raw.get("run_mode") != "live" for _, _, raw, _ in runs)):
-        raise ValueError("pilot must contain terminal primary attempts for the complete matching matrix")
+    validate_bound_freeze(plan)
 
 
 def authorize(plan, *, live, approved_hash=None, allow_test=False):

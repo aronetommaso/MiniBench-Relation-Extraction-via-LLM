@@ -1,0 +1,51 @@
+{
+  "schema_version": "experiment-config-v1",
+  "experiment_id": "benchmark_openai_luna_v1",
+  "split": "test",
+  "datasets": [
+    "docred",
+    "aoe"
+  ],
+  "backbones": [
+    {
+      "provider": "openai",
+      "model": "gpt-6-luna"
+    }
+  ],
+  "methods": [
+    {
+      "method": "vcl"
+    },
+    {
+      "method": "deepread",
+      "retrieval": "bm25"
+    },
+    {
+      "method": "deepread",
+      "retrieval": "vector",
+      "embedding_model": "text-embedding-3-small"
+    },
+    {
+      "method": "deepread",
+      "retrieval": "hybrid",
+      "embedding_model": "text-embedding-3-small"
+    },
+    {
+      "method": "memagent"
+    },
+    {
+      "method": "rlm"
+    }
+  ],
+  "repetitions": 1,
+  "concurrency": 1,
+  "seed": 42,
+  "embedding_cache_policy": "cold_per_attempt",
+  "regime": "native_workflow",
+  "limits": {
+    "max_cost_usd": "6.00",
+    "max_generation_attempts": 4008,
+    "max_embedding_attempts": 2880,
+    "campaign_timeout_seconds": 86400
+  }
+}

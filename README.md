@@ -433,7 +433,7 @@ Live requires a clean checkout, a verified pricing file, explicit `limits` and a
 & .\.venv\Scripts\python.exe .\run_experiments.py --config .\configs\my_live_pilot.json --pricing .\configs\my_verified_prices.json --live --approve-plan $planSha256
 ```
 
-A future live test also requires `--allow-test` and a `pilot-freeze-v1` artifact via `--pilot-freeze`. Plan with the freeze present so the approval includes its contents. The freeze identifies the completed matching live pilot by `pilot_experiment_id` and `pilot_manifest_sha256`, the `dataset_snapshots`, `conditions_sha256`, `pricing_sha256`, frozen `test_limits`, and the `evaluation_protocol`, `evaluation_config_sha256` and `analysis_config_sha256`. A hybrid primary requires a verified calibration report path and hash under the pilot directory. Availability and prices for real accounts are prerequisites for a later pilot.
+A future live test also requires `--allow-test` and a `pilot-freeze-v1` artifact via `--pilot-freeze`. Plan with the freeze present so the approval includes its contents. The freeze identifies the completed matching live pilot by `pilot_experiment_id` and `pilot_manifest_sha256`, the `dataset_snapshots`, `conditions_sha256`, `pricing_sha256`, frozen `test_limits`, and the `evaluation_protocol`, `evaluation_config_sha256` and `analysis_config_sha256`. The current live-test gate requires provenance-bound review artifacts and deterministic evaluation. Live semantic calibration verification is unavailable. Availability and prices for real accounts are prerequisites for a later pilot.
 
 Resume preserves the frozen mode and date of first start. It continues runs that have never started, in their original order. Completed attempts, terminal failures and uncertain requests remain available as recorded. Live resume requires `--approve-plan` again and a saved test campaign also requires `--allow-test`. To restart a failed or uncertain run from fresh method state, add `--retry <run-id> --ack-previous-attempt <attempt-id>`. An interrupted model trajectory has no continuation from its old memory or REPL session.
 
@@ -450,3 +450,82 @@ The runner reserves the documented upper billing envelope before dispatch and re
 ## Method repositories inspected
 
 DeepRead publishes an official Markdown entry point and BM25 retrieval. MemAgent publishes a quickstart and its original RL checkpoints. Using a shared LLM later will reproduce the MemAgent workflow with that backbone. Reproducing the original RL experiment requires the original checkpoints. [DeepRead](https://github.com/Zhanli-Li/DeepRead) · [MemAgent](https://github.com/BytedTsinghua-SIA/MemAgent)
+## Milestone 9 — Offline analysis and observatory
+
+The observatory links aggregate metrics to individual assessments, original sources, and the requests and intermediate outputs recorded for each extraction attempt. Analysis and reporting run offline on saved data. They work with the existing Python requirements and use Python, NumPy, HTML, CSS, JavaScript and SVG.
+
+### Build a report
+
+Commands below use the locally generated Milestone 8 pilot. These result directories are Git-ignored. Pass equivalent experiment and evaluation directories when working on another machine.
+
+```powershell
+& .\.venv\Scripts\python.exe .\analyze_results.py --experiment .\results\m8_pilot_verified --evaluation .\results\evaluations\2bcec43d1f2ed2895bda --dataset-root .\data --output .\results\m9-pilot-analysis
+& .\.venv\Scripts\python.exe .\generate_report.py --analysis .\results\m9-pilot-analysis --output .\results\m9-pilot-report --format auto
+Start-Process .\results\m9-pilot-report\report.html
+```
+
+The analyzer checks the exact experiment snapshot cited by each evaluation, the dataset snapshot, prediction seals, evaluator records, journal chains, and addresses of raw payloads. Supply a separate `--evaluation` path for each optional AOE protocol. A filtered evaluation or unfinished campaign requires `--allow-partial`. A stale evaluation from a different snapshot is rejected. Run the analyzer after the experiment writer has released its lock. An identical build can reuse a destination. Choose a new output directory when the inputs, code, or configuration change.
+
+`--format standalone` places the observatory in a single HTML file. `--format bundle` keeps `report.html` as the entry point and adds local `instances/`, `traces/`, and `payloads/` pages. Keep the whole directory together. `auto` switches to a bundle when the standalone report would exceed 32 MiB. `--summary-only` omits source text, instance details, predictions and execution payloads. It retains structured metrics and identifiers. In full mode the export shows recorded redaction markers and redacts recognizable credential strings. Review full exports before sharing them outside the project. If the analysis inputs move, pass `--input-root experiment=PATH`, `--input-root dataset=PATH`, or `--input-root evaluation0=PATH` as appropriate.
+
+### Interpret the figures
+
+The AOE primary metric is conservative macro informative full-schema Cell F1 under the deterministic evaluation protocol. DocRED uses relation micro F1. The primary leaderboard uses attempt 1 within each backbone, split, regime and repetition. Later attempts are visible in Query Explorer and Trace Explorer. AOE bound controls select the appropriate evaluator witness and keep alternative edges out of main error counts.
+
+The report recomputes point estimates from evaluator counts. It distinguishes structural completion, evaluation coverage and the number of comparable observations. The default leaderboard compares methods on common scorable instances. Terminal failures scored as empty predictions contribute to end-to-end quality. Pending evaluations remain visible in coverage. Resource summaries distinguish provider attempts from logical calls and known cost from retained exposure.
+
+The Python analyzer uses 2,000 percentile-bootstrap replicates at seed 42 and reports 95% intervals when there are at least eight independent source components. AOE components join explicit source-table groups and documents by content hash before filtering. The dashboard shows an interval only for the exact cohort precomputed in Python. Use `--statistics-filter FIELD=VALUE` for additional cohorts, repeating the option to combine filters. Supported fields include `task`, `sampling_group`, `configuration_id`, `model`, `minimum_length`, and `maximum_length`. DocRED official evidence appears separately from candidate lexical matches. Elapsed campaign time includes downtime. Active and paused time are unavailable.
+
+### Validate the offline demonstrations
+
+Demo A uses the real adapters' saved simulation described above. Demo B is independent fictional data with hand-authored predictions and traces, including uncertain delivery and incomplete coverage. Create it in a fresh directory.
+
+```powershell
+& .\.venv\Scripts\python.exe .\tests\analysis\demo_corpus.py --output .\results\fictional-reporting-demo
+& .\.venv\Scripts\python.exe .\analyze_results.py --experiment .\results\fictional-reporting-demo\fictional_reporting_cases --evaluation .\results\fictional-reporting-demo\deterministic --evaluation .\results\fictional-reporting-demo\hybrid --dataset-root .\results\fictional-reporting-demo\data --output .\results\fictional-reporting-demo\analysis --allow-partial
+& .\.venv\Scripts\python.exe .\generate_report.py --analysis .\results\fictional-reporting-demo\analysis --output .\results\fictional-reporting-demo\report --format bundle
+& .\.venv\Scripts\python.exe -m pytest tests/analysis -q
+& .\.venv\Scripts\python.exe .\tests\analysis\browser_check.py --report .\results\fictional-reporting-demo\report\report.html --screenshots .\results\observatory-screenshots
+```
+
+The browser check requires an installed Microsoft Edge binary and uses a temporary browser profile. It tests local navigation with HTTP networking disabled. Use `--edge PATH` for a different installation location. Use `demo_corpus.py --scale` to create a 360-run-equivalent fictional workload with large repeated source material. The resulting evaluation is deterministic and still uses zero provider requests.
+
+## Unified experimental pipeline
+
+Use `main.py` to coordinate existing MiniBench commands with the current Python interpreter. The versioned master configuration references the two experiment configurations, pricing, evaluation, and analysis. File paths are relative to the master configuration. Simulation uses a separate experiment ID and the pilot's existing method settings.
+
+### Checks and the offline pilot
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+& $python .\main.py --config .\configs\pipeline_v1.json --check --dry-run --evaluate --analyze --report
+& $python .\main.py --config .\configs\pipeline_v1.json --status
+```
+
+`--check` validates the current Python environment, the cached dataset, and the regression suite. Set `MINIBENCH_REQUIRE_RLM_DOCKER=1` to require Docker-backed regression tests. The runner's dry-run preflight also requires the local RLM worker image and tokenizer for the full matrix. It uses the existing adapters with scripted responses and zero provider dispatches.
+
+### Live approvals
+
+The repository ships `configs/pipeline_v1.json` for offline stages and `configs/my_pipeline.json` for an OpenAI GPT-6 Luna live campaign. The live profile proposes local spending limits of USD 2 for the pilot and USD 6 for the test. Its accounting uses conservative Standard long-context generation rates across requests and the published `text-embedding-3-small` rate. Review these settings before approving either plan. Editing a referenced configuration requires a fresh pipeline ID. Start planning from a clean checkout so the same plan can be authorized. [GPT-6 Luna pricing](https://developers.openai.com/api/docs/models/gpt-6-luna) · [Embedding pricing](https://developers.openai.com/api/docs/models/text-embedding-3-small).
+
+```powershell
+& $python .\main.py --config .\configs\my_pipeline.json --all
+& $python .\main.py --config .\configs\my_pipeline.json --resume --target pilot --approve-plan $pilotHash
+& $python .\main.py --config .\configs\my_pipeline.json --resume --target test --approve-plan $testHash --allow-test
+```
+
+Read each hash from the corresponding approval stop. The second command proceeds to deterministic pilot evaluation, analysis, and freeze creation only when the pilot matrix is complete. It waits for the separate test hash. The third command runs the approved test and generates `report.html` after evaluation and analysis. The `--plan --target pilot` and `--plan --target test` commands can show plans separately. The test plan requires a completed `--freeze` stage. `--pilot` and `--test` select those execution lanes directly.
+
+The strengthened `pilot-freeze-v1` format uses sealed primary attempts, the complete deterministic pilot evaluation and analysis, and immutable snapshots of the approved evaluation and analysis configuration files. It binds that evidence to the code, dependencies, datasets, conditions, pricing and test limits. Live semantic calibration remains unavailable and deterministic evaluation stays primary. The runner applies the same freeze checks to direct live test commands.
+
+### Status, recovery, and derived outputs
+
+`results/pipelines/<pipeline_id>/` contains the pipeline manifest, atomic progress, and per-attempt stdout and stderr logs. The runner writes its usual campaign artifacts under `results/<experiment_id>/`. The stage receipts and linked output manifests are checked when the pipeline reuses work. Each report stage prints its exact `report.html` path.
+
+`--resume` continues the saved sequence, delegating unfinished extraction to the runner. A live resume requires the approved plan hash again. A test resume also requires `--allow-test`. If a runner reports an interrupted primary attempt or uncertain delivery, inspect its journal and use the runner's acknowledgement workflow for any deliberate retry. Later attempts remain diagnostic and do not replace attempt 1 in the analysis.
+
+Evaluate, analyze, and render independently by naming the lane with `--target simulation`, `--target pilot`, or `--target test`. Derived stages use the verified artifacts from their predecessors. Use `--regenerate` to publish a new output version.
+
+```powershell
+& $python .\main.py --target simulation --evaluate --analyze --report --regenerate
+```

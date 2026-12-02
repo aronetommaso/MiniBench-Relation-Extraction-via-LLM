@@ -1,0 +1,16 @@
+{
+  "schema_version": "analysis-config-v1",
+  "primary_aoe_protocol": "full-schema-deterministic-v1",
+  "primary_aoe_metric": "informative_cells_lower",
+  "primary_docred_metric": "relations",
+  "primary_attempt": 1,
+  "baseline": "vcl",
+  "bootstrap_seed": 42,
+  "bootstrap_repetitions": 2000,
+  "confidence_level": 0.95,
+  "minimum_independent_groups": 8,
+  "paired_comparison_policy": "same-instance-same-repetition-v1",
+  "source_group_policy": "connected-shared-content-v1",
+  "error_taxonomy_version": "observable-errors-v1",
+  "diagnostic_policy_version": "lexical-context-v1"
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": "pipeline-config-v1",
+  "pipeline_id": "minibench_v1",
+  "simulation_experiment_id": "pilot_simulation_v1",
+  "pilot": "pilot_v1.json",
+  "benchmark": "benchmark_v1.json",
+  "pricing": null,
+  "evaluation": "evaluation_v1.json",
+  "analysis": "analysis_v1.json"
+}
