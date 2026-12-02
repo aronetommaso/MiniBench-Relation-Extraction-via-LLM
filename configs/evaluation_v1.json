@@ -1,0 +1,20 @@
+{
+  "version": "evaluation-v1",
+  "missing": {
+    "default": {
+      "blank": [""],
+      "literal_na": ["N/A"],
+      "not_reported": ["not reported"],
+      "not_applicable": ["not applicable"]
+    },
+    "tasks": {},
+    "columns": {}
+  },
+  "columns": {
+    "academic_0": {"Label": {"kind": "exact"}},
+    "academic_1": {
+      "result": {"kind": "numeric", "absolute_tolerance": "0.000001", "relative_tolerance": "0.000001"},
+      "models_and_settings": {"kind": "semantic"}
+    }
+  }
+}

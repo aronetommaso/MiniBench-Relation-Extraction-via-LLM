@@ -347,6 +347,65 @@ Live RLM requires one explicit pilot ID and the selected provider key, using the
 & .\.venv\Scripts\python.exe .\benchmark.py --method rlm --dataset aoe --instance academic_PMD_1_en --provider openai --model gpt-6.2-sol --rlm-sub-model gpt-6-luna --live
 ```
 
+## Milestone 7 — Offline evaluation
+
+Evaluate previously saved predictions without running extraction. Use `--synthetic` for dry-run or synthetic fixture records. This flag marks the entire evaluation as synthetic. The evaluator reads datasets and input logs without modifying them.
+
+```powershell
+& .\.venv\Scripts\python.exe .\evaluate.py --predictions .\results\saved.jsonl --dataset-root .\data
+& .\.venv\Scripts\python.exe .\evaluate.py --experiment .\results\experiment --dataset-root .\data --protocol full-schema-deterministic-v1
+```
+
+Both forms support `--method`, `--instance-id`, `--run-id`, `--config` and `--output`. The default output is `results/evaluations/<evaluation-id>/`. An identical build can reuse a directory. Publishing refuses to replace different artifacts at an existing path. The default policies are in `configs/evaluation_v1.json`.
+
+The legacy JSONL importer records the input SHA-256 and line and binds each run to the explicitly supplied dataset snapshot. For the future runner, `experiment_manifest.json` uses `schema_version: experiment-v1`, `dataset_snapshots` mapping dataset names to processed-tree SHA-256 identities, `predictions` containing relative `path` and `sha256` pairs, and `planned_runs` containing run identities. Each `run-v1` prediction wrapper carries `run_id`, `attempt_id`, integer `attempt` and the existing extraction `result`. Only attempt 1 contributes to this evaluation. Planned runs missing that attempt stay pending. The manifest hashes are checked before scoring.
+
+### DocRED scores
+
+Relations are directional sets of `(h, r, t)` per document. A duplicate prediction counts once in the metric, with its first evidence list used for scoring. The detail file retains all occurrences. Evidence is the set of `(h, r, t, sentence_index)` items, evaluated across all relations end to end and separately on correctly matched relations. A relation score uses `precision = TP / predicted`, `recall = TP / gold` and `F1 = 2 * TP / (predicted + gold)`. Evidence uses the same formula on evidence sets. Micro scores sum counts before dividing. Macro scores average non-null instance scores. Two empty sides produce null metrics. A single populated side with zero credit gets F1 zero and both precision and recall zero. Ign F1 is outside this evaluation protocol. [Official DocRED scorer](https://github.com/thunlp/DocRED/blob/master/code/evaluation.py)
+
+### AOE protocols and row alignment
+
+| Protocol | Targets and credit |
+|---|---|
+| `full-schema-deterministic-v1` | All original non-key columns, with deterministic credit 0 or 1. This is the current primary protocol. |
+| `full-schema-calibrated-v1` | Same columns, with semantic credit available for eligible text. The implementation uses synthetic judge fixtures. A live primary requires successful pilot calibration. |
+| `aoe-compatible-exact-v1` | Restricted exact profile for Academic, with official configured target columns and fixed-slot denominators. |
+
+The restricted profile covers well-formed unique keys and supported scalar values. It follows the official exact key and text rules and numeric comparison with the upstream 1e-6 absolute and 1e-5 relative tolerances. It returns `not_applicable` for empty Medical targets, duplicate or incomplete keys and unsupported numeric fields. The upstream exact merge can produce multiple pairings for duplicate keys. Column remapping and the original LLM matcher are outside this parity profile. [Pinned AOE configuration](https://github.com/tianyumyum/AOE/blob/28a4d6b0937dbfc55a425392b6bb5c7f5789a8b4/config/task_config.yaml) · [Pinned AOE evaluator](https://github.com/tianyumyum/AOE/blob/28a4d6b0937dbfc55a425392b6bb5c7f5789a8b4/src/eval/eval_parallel.py)
+
+Full-Schema row recovery first uses unique exact keys and then normalized keys. Normalization uses NFC, collapses whitespace in text keys and casefolds titles. Filename stem aliases are resolved only against a unique original `.md` filename. Fuzzy matching for remaining Academic title keys requires a Levenshtein similarity of at least 0.95, titles of eight or more characters, matching numbers and other key fields, and a reciprocal best candidate separated from its next alternative by at least 0.03. Complete-key collisions retain all admissible pairs. Identical raw prediction rows contribute at most one candidate and every copy remains in the denominators.
+
+If the maximum cardinality of the key-only matching is `M`, then Row Precision is `M / predicted_rows`, Row Recall is `M / gold_rows`, and Row F1 is `2 * M / (predicted_rows + gold_rows)`. Key recovery can succeed with uncertain identity between individual occurrences. Rows without an admissible key are recorded as unmatched.
+
+### AOE cell scores and ambiguity
+
+Let `G` and `P` be the numbers of informative target cells in all gold and predicted rows, including unaligned and duplicate rows. Let `S` be the sum of credit on informative pairs in an assignment. The informative metrics are `S/P`, `S/G` and `2*S/(P+G)`. Fixed-slot scores use `gold_rows * target_width` and `predicted_rows * target_width` as denominators. A same-category missing pair can get fixed-slot credit, while a missing row contributes no credit. The semantics for empty denominators are the same as for DocRED.
+
+For each ambiguous group, integer min-cost flow finds the exact minimum and maximum credit at maximum cardinality. The primary instance score uses the actual minimum. Each objective stores both witnesses, with separate informative and fixed-slot results. `alignment_sensitivity` is upper minus lower F1. The hybrid protocol needs eligible credits on alternative edges too. Missing fixture decisions keep the hybrid limit pending. Judge errors leave it unavailable. Alternative witnesses record possible pairings and retain the original row indices.
+
+The missing-value policy is column over task over default. Defaults distinguish blank, null, literal `N/A`, `not reported` and `not applicable`. Matching uses the whole marker after whitespace and case normalization. Explicit negative values such as `None` and `No improvement`, zero and `false` remain informative by default. Numeric columns compare finite scalars using `|a-b| <= max(atol, rtol * max(|a|, |b|))` with both tolerances defaulting to `1e-6`. Configured integer columns require exact integer equality. Unit conversion requires explicit scales for both units. Matching compound numeric text can get literal credit, with no numerical interpretation. Raw values stay in the detail records.
+
+### Semantic fixture contract
+
+To exercise the hybrid protocol offline, use `--synthetic --protocol full-schema-calibrated-v1 --judge-fixture <jsonl>` and optionally `--judge-cache <directory>`. Each fixture row has a `context` with `task`, `query`, `column`, `description`, `gold` and `prediction`, and a `response` with `verdict`, `score` and `explanation`. Scores are 1 for `equivalent`, 0.5 for `partial` and 0 for `contradictory` or `unrelated`. The normalized judge trace records requests, results and errors. The context excludes method, extraction model and trajectory. Successful responses are cached by context, rubric, settings, protocol and synthetic fixture identity. A missing or invalid response receives no substituted score.
+
+Pilot calibration will deduplicate repeated gold/prediction pairs and verify representation of partial credit. Record Cohen's kappa `(observed_agreement - expected_agreement) / (1 - expected_agreement)`, mean absolute error on credits, a four-class confusion matrix, agreement by class, false equivalence among non-equivalent human labels, and per-class counts. The gate requires two available independent reviewers, at least 30 distinct pairs with at least 10 equivalent and 10 non-equivalent, coverage of partial credit, at least 80% exact four-class agreement and at most 10% false equivalence. Incomplete calibration or a failed gate keeps the deterministic protocol primary. The thresholds are frozen before test evaluation.
+
+### Evaluation artifacts and verified examples
+
+`evaluation_manifest.json` records the input and implementation hashes and the output digests. `instance_scores.jsonl` anchors the `assessment_id` to run, attempt, input line and original gold record. `relation_scores.jsonl`, `row_alignment.jsonl`, `cell_scores.jsonl` and `judge_calls.jsonl` hold the underlying decisions and links. Source paths and original row or sentence indices can be resolved without copying source documents into the evaluation. `summary.json` reports coverage, end-to-end results, conditional valid results and task breakdowns. Terminal extraction failures are scored end to end as empty predictions. Missing runs and unresolved evaluations retain explicit statuses.
+
+| Fixture | Expected result |
+|---|---|
+| Two DocRED gold and two predicted relations, with one correct | Relation F1 `0.50`, end-to-end Evidence F1 `0.40`, conditional Evidence F1 `2/3` in the fixture. |
+| AOE perfect with unique keys, reordered | Row F1 and both Cell F1 bounds `1.00`. |
+| Two AOE rows with one key, one common and one distinct value per row | `G = P = 4`, cell credit between 2 and 4, Cell F1 `0.50–1.00`, Row F1 `1.00`. |
+| Same AOE group with a repeated predicted row | `G = 4`, `P = 6`, Cell F1 `0.40–0.80`, Row F1 `0.80`. |
+| Hybrid ambiguity with exact pairs and partial cross-pairs | Exact hybrid Cell F1 bounds `0.50–1.00`. A missing simulated verdict makes the bounds pending. |
+
+Run the evaluation fixtures with `python -m pytest tests/evaluation/ -q`. The assignment test checks optimal credit and cardinality against exhaustive enumeration on small sparse graphs.
+
 ## Method repositories inspected
 
 DeepRead publishes an official Markdown entry point and BM25 retrieval. MemAgent publishes a quickstart and its original RL checkpoints. Using a shared LLM later will reproduce the MemAgent workflow with that backbone. Reproducing the original RL experiment requires the original checkpoints. [DeepRead](https://github.com/Zhanli-Li/DeepRead) · [MemAgent](https://github.com/BytedTsinghua-SIA/MemAgent)
