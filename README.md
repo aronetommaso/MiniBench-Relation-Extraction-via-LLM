@@ -1,6 +1,8 @@
 # Thesis mini-benchmark for information extraction
 
-Milestone 1 builds two datasets for inspecting extraction errors on individual examples. DocRED supports document-level relation extraction. AOE supports structured table extraction from multiple Markdown documents. The builder uses Python 3.11 or later and the standard library. Dataset construction and validation require zero paid API calls.
+The benchmark uses AOE as its primary task for structured extraction from long and multi-document contexts. DocRED provides a complementary test of document-level relation extraction. The AOE subset is English-language, length-bounded, and stratified across two Academic tasks and one Medical task. Ten test instances per task make individual error inspection practical and give each task the same representation. The sample supports descriptive comparisons within this subset of the original benchmark. [AOE paper](https://aclanthology.org/2026.aacl-long.160/)
+
+The dataset builder uses Python 3.11 or later and the standard library. Dataset construction and validation require zero paid API calls.
 
 ## Build and validate
 
@@ -13,6 +15,8 @@ python build_dataset.py --dataset all --validate-only
 
 Use `--dataset docred` or `--dataset aoe` to build one dataset. Run `python build_dataset.py --help` for the sample-size flags and `--aoe-max-tokens` (default 100,000). The initial build downloads missing pinned sources. Subsequent builds reuse verified files in `data/raw/`. Validation reads the sampling settings saved in each manifest, rebuilds the expected outputs in memory, and compares every artifact byte for byte. It uses only the local cache and exits with status 1 on error. A failed build for one dataset preserves its previously valid output.
 
+To rebuild AOE alone with the explicit compact settings, use `python build_dataset.py --dataset aoe --aoe-pilot-size 6 --aoe-test-size 30 --aoe-max-tokens 100000 --seed 42`. `--validate-only` also recognizes the historical AOE manifest without a strategy field and reproduces it with its saved v1 settings. New builds use `stratified-aoe-compact-v2`. The processed dataset paths disable Git newline conversion to preserve the verified bytes across checkouts.
+
 ## Source releases
 
 - **DocRED** uses the human-annotated development split, with 998 documents and 96 relation types. The compressed files at Hugging Face revision `7985b4e0371e6c61a756feb41b7b27becf71c666` decompress to the same bytes as the files linked from the authors' repository. [Official DocRED repository](https://github.com/thunlp/DocRED/tree/master/data) · [Pinned development data](https://huggingface.co/datasets/thunlp/docred/tree/7985b4e0371e6c61a756feb41b7b27becf71c666/data)
@@ -23,7 +27,11 @@ Use `--dataset docred` or `--dataset aoe` to build one dataset. Run `python buil
 Both datasets rank seeded candidates using the SHA-256 digest of `seed:group:id`, followed by the original ID to break ties. The default seed is 42.
 
 - **DocRED.** First select 10 test documents with at least 24 entity clusters or 32 mentions. These cutoffs are the nearest-rank 75th percentiles of the full split. From the remaining documents select 10 with more single-sentence than multi-sentence evidence annotations, followed by 10 with the reverse distribution. The dominance calculation uses relations with evidence. All original evidence lists, including empty lists, stay in the gold. Sample 5 pilot documents from the remainder. Evidence sentence count serves as a sampling proxy for the distribution of supporting evidence.
-- **AOE.** Match the original `input_doc` filenames to Markdown in upstream order. Eligible records have English language metadata, a complete set of source Markdown, consistent schemas and gold rows, and a total estimate within the cap. The test quotas are 4 Citation Context, 4 Methodology Performance, and 4 Medical. The pilot has one Academic and one Medical instance. Candidate pilots are ordered by estimated length within each domain and then by seeded rank. The builder tries Academic candidates first and Medical candidates second until it finds pilot choices that let it fill the test quotas with zero shared content. If a custom size makes overlap unavoidable, it minimizes the summed number of shared document contents across test instances and records the matching source paths and hashes. Custom test sizes allocate slots cyclically to the three tasks and pilot sizes alternate domains starting with Academic. The fallback for a release without Medical uses Academic and eligible English Financial within the configured cap and a 200,000-token estimated Fin-S ceiling. An unattainable quota produces a diagnostic with eligibility and exclusion counts.
+- **AOE.** Use the original English Citation Context (`academic_0`), Methodology Performance (`academic_1`) and Medical (`medical_0`) records only. Eligible records have complete ordered Markdown references, consistent schemas and gold rows, and a source estimate within the cap. Each task contributes two pilots and ten tests. Keep `academic_PMD_1_en` and `medical_fmed-12-1607970_table_5_en` as pilots. Split isolation by record ID, source path, document content and identifiable source group is mandatory.
+
+AOE task-specific length boundaries are the full eligible pool's observed values at ranks `ceil(n/3)` and `ceil(2n/3)`. Lengths equal to a boundary go in the lower stratum. The test targets three short, four medium and three long records per task. The first feasible pilot assignment meets that allocation for all three tasks. Pilot pairs favor lower reuse and source lengths near P20 and P60. A bounded search checks their test capacity and records any necessary reallocation. Test selection prioritizes source diversity, structural variation in document counts, rows, schema widths and informative cells, then retention of baseline tests and seeded ranking. Failure diagnostics distinguish bounded-search exhaustion from proven insufficiency. Length categories are relative to each task.
+
+Medical groups use the record prefix before the final offset and language when it agrees with `benchmark_name`. Methodology uses the original `benchmark_name`. Citation has no reliable group and uses document identities. The default sample has ten distinct Medical test table groups, yet different tables can come from the same article. Custom pilot sizes reserve the two mandatory seats and allocate additional seats to the least represented task in canonical order. Custom test sizes allocate cyclically to the three tasks and use largest remainder with weights `3:4:3` for the length preference. Hard constraints remain in force. Infeasible builds exit with a diagnostic and preserve the previous output.
 
 The token estimate is `ceil(UTF-8 bytes / 4)` per source document, summed across all referenced documents for each instance. This is a model-independent approximation and can differ from the count produced by an LLM tokenizer. AOE uses the original Markdown bytes. For DocRED, the byte count uses the source token sequence, with a space between tokens and a newline between sentences. The original DocRED token count is recorded separately. The estimates cover source text and exclude prompt overhead.
 
@@ -46,27 +54,27 @@ data/
     documents/                  # Original Markdown bytes keyed by SHA-256
 ~~~
 
-DocRED JSONL records retain the original `title`, `sents`, `vertexSet`, and `labels`, plus an ID derived from the zero-based source index. AOE records retain their upstream IDs, task, query, table schema, original gold rows, and ordered Markdown references. Any primary keys explicitly declared by the source remain in the record. The evaluator's alignment column names are stored separately as `key_columns`. AOE reference paths are relative to `data/table_extraction/`. Distinct source paths can refer to the same stored Markdown when their contents are identical.
+DocRED JSONL records retain the original `title`, `sents`, `vertexSet`, and `labels`, plus an ID derived from the zero-based source index. AOE records retain their upstream IDs, task, query, table schema, original gold rows, and ordered Markdown references. Remaining upstream fields are kept under `source_metadata`. Any primary keys explicitly declared by the source remain in the record. The evaluator's alignment column names are stored separately as `key_columns`. AOE reference paths are relative to `data/table_extraction/`. Distinct source paths can refer to the same stored Markdown when their contents are identical.
 
 Future extraction methods must construct prompts from the following allowlist. Dataset records contain evaluation fields, so prompts must use the allowlist instead of serializing an entire record.
 
 | Dataset | Allowed in extraction prompts | Evaluation and audit only |
 | --- | --- | --- |
 | DocRED | `title`, `sents`, entity clusters and mentions in `vertexSet` including entity types, and the complete vocabulary in `relations.json` | `labels` including relation triples and gold evidence, and source IDs, split, strata, lengths, hashes, and other sampling metadata |
-| AOE | `query`, ordered source Markdown and original source names, and the `name` and `about` of the original schema columns | `answers`, any upstream gold evidence, evaluator alignment metadata such as `key_columns` and `valid_type`, and record IDs, domain and task labels, split, lengths, hashes, and other sampling metadata |
+| AOE | `query`, ordered source Markdown and original source names, and the `name` and `about` of the original schema columns | `answers`, any upstream gold evidence, evaluator alignment metadata such as `key_columns` and `valid_type`, and record IDs, domain and task labels, split, source groups, `source_metadata`, lengths, hashes, and other sampling metadata |
 
 Manifests record pinned revisions, verified source hashes, selected IDs, group or task membership, exclusions, overlap, and length statistics by split and task or sampling group. AOE counts JSON nulls and blank or whitespace-only strings as missing cells. It counts literal `N/A` separately and leaves every gold value intact.
 
 ## Default build results
 
-The seed-42 build covers 49 instances and **524,912 estimated source tokens**. Length statistics below use estimated tokens per instance.
+The seed-42 build covers **71 instances** and **1,472,032 estimated source tokens**. The 60 test instances yield 360 extraction runs across the six configurations per backbone, or 720 runs for two backbones. Agent trajectories determine the number of underlying API calls. Length statistics below use estimated tokens per instance.
 
 | Dataset | Split | Instances | Min | Mean | Median | Max | Total |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | DocRED | Pilot | 5 | 188 | 249.600 | 259 | 286 | 1,248 |
 | DocRED | Test | 30 | 173 | 297.533 | 288 | 491 | 8,926 |
-| AOE | Pilot | 2 | 10,441 | 14,978.500 | 14,978.5 | 19,516 | 29,957 |
-| AOE | Test | 12 | 18,649 | 40,398.417 | 36,045 | 72,453 | 484,781 |
+| AOE | Pilot | 6 | 10,441 | 33,001.167 | 30,505.5 | 60,411 | 198,007 |
+| AOE | Test | 30 | 14,189 | 42,128.367 | 40,098.5 | 99,740 | 1,263,851 |
 
 | DocRED group | Instances | Entities | Relations | Distinct types | Estimated tokens |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -79,15 +87,18 @@ The DocRED sample contains 753 entity clusters, 1,056 mentions, 373 relations, a
 
 | AOE split and task | Instances | Source paths | Rows | Cells | Missing | Estimated tokens |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Pilot · Methodology Performance | 1 | 2 | 2 | 8 | 2 | 19,516 |
-| Pilot · Medical | 1 | 3 | 3 | 27 | 0 | 10,441 |
-| Test · Citation Context | 4 | 12 | 9 | 36 | 0 | 185,094 |
-| Test · Methodology Performance | 4 | 11 | 11 | 44 | 8 | 183,470 |
-| Test · Medical | 4 | 20 | 20 | 205 | 1 | 116,217 |
+| Pilot · Citation Context | 2 | 6 | 4 | 16 | 0 | 97,932 |
+| Pilot · Methodology Performance | 2 | 5 | 5 | 20 | 4 | 66,144 |
+| Pilot · Medical | 2 | 8 | 8 | 87 | 0 | 33,931 |
+| Test · Citation Context | 10 | 41 | 59 | 236 | 0 | 616,384 |
+| Test · Methodology Performance | 10 | 27 | 27 | 108 | 17 | 433,576 |
+| Test · Medical | 10 | 46 | 46 | 550 | 11 | 213,891 |
 
-AOE contains 48 source paths and 47 distinct Markdown contents, with zero shared document contents between pilot and test. There are 45 rows, 320 cells, 11 blank cells, zero null cells, and 2 literal `N/A` values. Of the 19 English Financial records, all exceed the default cap and 12 also have gold column names that disagree with the released schema. The exclusions are recorded by reason in the manifest, with individual records allowed to have multiple reasons.
+The pinned pool contains 36 eligible Citation, 30 Methodology and 73 Medical instances at the default cap. The tertile boundaries are 45,032 and 64,500 for Citation, 35,555 and 49,153 for Methodology, and 17,606 and 25,006 for Medical. The compact selection has 133 distinct source paths and 133 distinct Markdown contents. Its pilot and test share zero record IDs, paths, source contents or identifiable groups. Compared with the previous test, it keeps nine cases, adds 21 and removes three. Two of the removed tests become pilots. The third is a Medical record that shares a table family with a retained test and contains different filenames with the same Markdown bytes.
 
-The default build was validated from the local cache. Two builds at seed 42 produced identical SHA-256 hashes for all 54 processed files. Checks with custom sample sizes passed. An insufficient AOE threshold, a missing generated Markdown document, and a missing cached source each produced the expected diagnostic.
+AOE has 149 gold rows and 1,017 cells across both splits. The 32 blanks, zero nulls and one literal `N/A` retain their upstream values. Test tables contain 676 non-key cells. Four Citation test records have 11 repeated key occurrences beyond their first appearances. The official Methodology configuration treats `result` as numeric and omits the schema's `models_and_settings` column. The Medical configuration lists `source_doc` as a key and leaves the target list empty. Schema `valid_type` declarations, including explicit exact and fuzzy types, stay separate from the official evaluator settings. These cases are documented for evaluation design. Gold cell counts describe table structure. Analyses should use instances as the comparison unit and account for related sources.
+
+Validated cached rebuilds reproduce all 136 AOE files byte for byte. The four DocRED artifacts match the baseline exactly. To reproduce the full 139-record structural audit, selected-versus-baseline comparison and 71-record method feasibility matrix, prepare the local vocabulary as described in the DeepRead section and run `python audit_aoe.py`. It validates the AOE artifacts and writes the reports under `results/dataset_audit/`. The matrix uses inference-only inputs and performs zero provider calls.
 
 ## Milestone 2 — VCL FullDocument extraction
 
@@ -171,12 +182,14 @@ The counts use the original `extract_embedding_inputs()` text, including DocRED 
 |---|---|---:|---:|---:|---:|
 | DocRED | Pilot | 32 | 1,214 | 92 | 0 |
 | DocRED | Test | 253 | 8,728 | 104 | 0 |
-| AOE | Pilot | 264 | 30,536 | 1,235 | 0 |
-| AOE | Test | 4,960 | 453,840 | 8,510 | 1 |
+| AOE | Pilot | 1,865 | 181,563 | 2,202 | 0 |
+| AOE | Test | 13,584 | 1,193,397 | 8,510 | 1 |
 
-The seven pilots total 31,750 indexing tokens for a cold cache. For the full corpus the theoretical total is 494,318. With a reusable per-document cache, the total for instances within the per-paragraph limit is 447,225 tokens. These counts cover indexing. Search queries depend on the agent run.
+The eleven pilots project 182,777 cold-cache indexing tokens. For AOE alone, cold indexing projects 66 pilot batches and 474 test batches before applying rejection rules. That workload covers document indexing. Query usage depends on the run.
 
-The only oversized paragraph is in AOE test instance `medical_antibiotics-14-00365_table1_0_en`, at `(doc_id=5, node_id=8, paragraph_index=0)`. The paragraph stays intact and Vector and Hybrid reject the instance before sending any request. The other seven paragraphs previously flagged by the byte threshold are within the model limit.
+A single cold indexing pass on the six AOE pilots projects about USD 0.0036 with `text-embedding-3-small` or USD 0.0236 with `text-embedding-3-large`, using 181,563 reference tokens at USD 0.02 and 0.13 per million tokens respectively. Query embeddings, repeated indexing and generation usage are outside this estimate. [Small embedding model](https://developers.openai.com/api/docs/models/text-embedding-3-small) · [Large embedding model](https://developers.openai.com/api/docs/models/text-embedding-3-large)
+
+The oversized paragraph is in `medical_antibiotics-14-00365_table1_0_en`, at `(doc_id=5, node_id=8, paragraph_index=0)`. The paragraph stays intact and Vector and Hybrid reject the instance. Five Academic tests exceed 24 indexing requests with a cold cache. `academic_13_0_en` and `academic_41_0_en` require 29 each, `academic_5_0_en` requires 37, `academic_22_0_en` requires 36, and `academic_CIFAR-10_1_en` requires 26. `academic_4_0_en` requires 24, exhausting the current default before a fresh query. All six AOE pilots fit the static indexing constraints. BM25 is compatible with all selected Markdown. VCL's largest complete AOE prompt is 100,225 estimated input tokens under its 120,000 limit. The benchmark keeps these cases and records method feasibility for the experimental budget decision.
 
 ### Offline verification
 
@@ -256,10 +269,10 @@ Dry runs load the real tokenizer and execute the full loop using distinct script
 |---|---|---:|---:|---:|---:|---:|
 | DocRED | Pilot | 5 | 236–287 | 1,783–2,458 | 287 | 2 |
 | DocRED | Test | 30 | 185–509 | 1,580–2,640 | 509 | 2 |
-| AOE | Pilot | 2 | 9,805–21,329 | 147–323 | 5,000 | 3–6 |
-| AOE | Test | 12 | 17,283–68,045 | 146–523 | 5,000 | 5–15 |
+| AOE | Pilot | 6 | 9,805–49,005 | 147–545 | 5,000 | 3–11 |
+| AOE | Test | 30 | 12,942–93,781 | 145–541 | 5,000 | 4–20 |
 
-The seven pilots plan 19 calls per provider. `academic_PMD_1_en` uses five chunks plus final generation. `medical_fmed-12-1607970_table_5_en` uses two chunks plus final generation. All 49 instances fit the default round and known input limits for both providers. Ten AOE test instances have a theoretical upper bound above the cumulative input limit. The per-instance audit records known overhead, round sufficiency and these warnings separately for both providers. To reproduce the audit, iterate both splits with `benchmark.read_records()`, project records using `benchmark.prepare_input()`, and call `memagent_adapter.plan_instance()` with default settings and the verified encoding.
+The eleven pilots plan 56 calls per provider. All 71 instances fit the default round and known input limits for both providers. Three AOE pilots and 19 AOE tests have a theoretical upper bound above the cumulative input limit. The per-instance audit records known overhead, round sufficiency and these warnings separately for both providers.
 
 ### Manual smoke tests
 
@@ -310,7 +323,7 @@ Local JSONL records `variant=depth_1`, effective limits, prompt hashes, root and
 
 ### Offline verification
 
-Run the integration tests with the Docker prerequisite required and execute the seven pilot records with both providers. This runs the actual upstream loop and the real worker, with scripted responses at the shared client boundary. In each pilot the root probes the context, issues two leaf requests from a Python loop, then uses persistent findings to submit a simulated JSON result. Every provider request is simulated. The frame audit can be reproduced by iterating both splits with `benchmark.prepare_input()`, then passing `serialize_context(documents)` to `init_frame()` in the RLM worker module. The largest initial frame measured 293,503 bytes including the prefix, across all 49 instances.
+Run the integration tests with the Docker prerequisite required and execute the eleven pilot records with both providers. This runs the actual upstream loop and the real worker, with scripted responses at the shared client boundary. In each pilot the root probes the context, issues two leaf requests from a Python loop, then uses persistent findings to submit a simulated JSON result. The verified traces contain 66 root and 44 leaf generations across 22 RLM pilot records, with zero API attempts. The largest initial frame measured 403,332 bytes including the prefix, across all 71 instances. Actual trajectory lengths depend on the run.
 
 ```powershell
 & .\.venv\Scripts\python.exe -m pip check

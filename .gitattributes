@@ -1,0 +1,3 @@
+# Preserve verified source bytes and generated JSON across Git checkouts.
+/data/relation_extraction/** -text
+/data/table_extraction/** -text

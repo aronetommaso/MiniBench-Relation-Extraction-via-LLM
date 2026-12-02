@@ -16,11 +16,14 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 from zipfile import BadZipFile, ZipFile
 
+import aoe_sampling
+
 
 DATA = Path(__file__).resolve().parent / "data"
 DOCRED_REVISION = "7985b4e0371e6c61a756feb41b7b27becf71c666"
 AOE_REVISION = "9ff4acb5478180b5edd5397c9209af8c81389333"
 AOE_EVALUATOR_REVISION = "28a4d6b0937dbfc55a425392b6bb5c7f5789a8b4"
+AOE_LEGACY_STRATEGY = "legacy-aoe-v1"
 DOCRED_URL = f"https://huggingface.co/datasets/thunlp/docred/resolve/{DOCRED_REVISION}/data/"
 AOE_URL = f"https://huggingface.co/datasets/tianyumyum/AOE/resolve/{AOE_REVISION}/"
 DOCRED_FILES = {
@@ -51,7 +54,7 @@ AOE_KEY_COLUMNS = {
 }
 DEFAULTS = {
     "docred": {"seed": 42, "pilot_size": 5, "complex_size": 10, "single_size": 10, "multi_size": 10},
-    "aoe": {"seed": 42, "pilot_size": 2, "test_size": 12, "max_tokens": 100_000},
+    "aoe": {"seed": 42, "pilot_size": 6, "test_size": 30, "max_tokens": 100_000},
 }
 OUTPUTS = {"docred": "relation_extraction", "aoe": "table_extraction"}
 ESTIMATOR = "Sum of ceil(UTF-8 bytes / 4) per source document. Model-independent approximation."
@@ -293,13 +296,20 @@ def aoe_candidate(record, archive, medical, archive_oids, max_tokens):
         return None, ["language_out_of_scope"]
 
     task = aoe_task(identifier, domain)
-    columns = [column["name"] for column in record["table_schema"]["columns"]]
+    schema = record.get("table_schema")
+    originals = schema.get("columns") if isinstance(schema, dict) else None
+    if not isinstance(originals, list) or not all(
+        isinstance(column, dict) and isinstance(column.get("name"), str) and column["name"]
+        and isinstance(column.get("about"), str) for column in originals
+    ):
+        return None, ["invalid_table_schema"]
+    columns = [column["name"] for column in originals]
     keys = set(columns)
     answers = record["answers"]
     reasons = []
     if not columns or len(keys) != len(columns) or not set(AOE_KEY_COLUMNS.get(task, [])).issubset(keys):
         reasons.append("invalid_table_schema")
-    if not answers or any(not isinstance(row, dict) or row.keys() != keys for row in answers):
+    if not isinstance(answers, list) or not answers or any(not isinstance(row, dict) or row.keys() != keys for row in answers):
         reasons.append("gold_columns_mismatch")
 
     names = [item.get("filename") for item in record["input_doc"]]
@@ -343,7 +353,7 @@ def aoe_candidate(record, archive, medical, archive_oids, max_tokens):
     }, []
 
 
-def select_aoe(candidates, settings, has_medical):
+def select_aoe_legacy(candidates, settings, has_medical):
     secondary_domain = "medical" if has_medical else "financial"
     secondary_task = "medical_0" if has_medical else "financial"
     test_tasks = (*ACADEMIC_TASKS, secondary_task)
@@ -434,7 +444,10 @@ def read_medical_document(document, download):
         raise ValueError(f"AOE source document {source}: {error}") from error
 
 
-def build_aoe(settings, download):
+def build_aoe(settings, download, *, strategy=aoe_sampling.STRATEGY, audit=None):
+    if strategy not in (aoe_sampling.STRATEGY, AOE_LEGACY_STRATEGY):
+        raise ValueError(f"unknown AOE sampling strategy: {strategy!r}")
+    compact = strategy == aoe_sampling.STRATEGY
     table_sources = {name: AOE_FILES[name] for name in ("all_AOE_tables.jsonl", "documents.tar")}
     files, sources = pinned_sources("aoe", table_sources, download)
     originals = [json.loads(line) for line in files["all_AOE_tables.jsonl"].splitlines()]
@@ -456,24 +469,32 @@ def build_aoe(settings, download):
         archive_oids = {}
         for original in originals:
             item, reasons = aoe_candidate(original, archive, medical, archive_oids, settings["max_tokens"])
-            if item is not None:
+            if compact and item is not None and item["task"] not in aoe_sampling.TASKS:
+                reasons.append("task_out_of_scope")
+            elif item is not None:
                 candidates.append(item)
             for reason in reasons:
                 rejected[reason].append(original["record_id"])
         try:
-            selected = select_aoe(candidates, settings, has_medical)
+            if compact:
+                selected, sampling_metadata, eligible_info = aoe_sampling.select(candidates, settings, AOE_KEY_COLUMNS, rank)
+            else:
+                selected = select_aoe_legacy(candidates, settings, has_medical)
         except ValueError as error:
             eligible = dict(sorted(Counter(item["task"] for item in candidates).items()))
             excluded = {reason: len(group) for reason, group in sorted(rejected.items())}
-            raise ValueError(f"{error}. Eligible by task {eligible}. Exclusion counts {excluded}") from error
+            mandatory_exclusions = {reason: sorted(set(group) & aoe_sampling.MANDATORY_PILOTS.keys())
+                                    for reason, group in rejected.items() if set(group) & aoe_sampling.MANDATORY_PILOTS.keys()}
+            raise ValueError(f"{error}. Eligible by task {eligible}. Exclusion counts {excluded}"
+                             f". Mandatory pilot exclusion details {mandatory_exclusions}") from error
 
         picked = selected["pilot"] + selected["test"]
         documents = {doc["source_path"]: doc for item in picked for doc in item["documents"]}
         medical_documents = [doc for path, doc in sorted(documents.items()) if path in medical]
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=6) as executor:
             downloaded = {
                 doc["source_path"]: content
-                for doc, content in zip(medical_documents, pool.map(
+                for doc, content in zip(medical_documents, executor.map(
                     lambda doc: read_medical_document(doc, download), medical_documents
                 ))
             }
@@ -496,6 +517,8 @@ def build_aoe(settings, download):
                 "utf8_bytes": document["utf8_bytes"],
                 "estimated_tokens": document["estimated_tokens"],
             }
+            if compact:
+                document_info[source]["source_oid"] = document["oid"]
 
     records = {}
     instances = {}
@@ -531,8 +554,13 @@ def build_aoe(settings, download):
             for name in ("ref_doc", "evidence", "evidence_annotations", "supporting_evidence"):
                 if name in source:
                     row[name] = source[name]
+            if compact:
+                row["source_metadata"] = {key: value for key, value in source.items() if key not in row}
             records[split].append(row)
-            instances[split].append({**metadata, "source_documents": [doc["source_path"] for doc in references]})
+            instance = {**metadata, "source_documents": [doc["source_path"] for doc in references]}
+            if compact:
+                instance.update(source_group=item["info"]["source_group"], length_stratum=item["info"]["length_stratum"])
+            instances[split].append(instance)
         artifacts[f"{split}.jsonl"] = jsonl_bytes(records[split])
 
     tasks = sorted({item["task"] for item in picked})
@@ -585,6 +613,30 @@ def build_aoe(settings, download):
         },
         "excluded": exclusions(rejected),
     }
+    if compact:
+        selected_info = {split: [item["info"] for item in items] for split, items in selected.items()}
+        groups = {split: {item["source_group"] for item in items if item["source_group"] is not None}
+                  for split, items in selected_info.items()}
+        oids = {split: {oid for item in items for oid in item["document_content_oids"]} for split, items in selected_info.items()}
+        manifest["overlap"].update(source_groups=sorted(groups["pilot"] & groups["test"]),
+                                   source_oids=sorted(oids["pilot"] & oids["test"]))
+        manifest.update(sampling_metadata, source_dataset_revision=AOE_REVISION, source_evaluator_revision=AOE_EVALUATOR_REVISION,
+                        structural_statistics={split: aoe_sampling.structural_statistics(items)
+                                               for split, items in selected_info.items()},
+                        source_reuse={split: aoe_sampling.repeated_details(items) for split, items in selected_info.items()})
+        if audit is not None:
+            materialized = {path: doc["sha256"] for path, doc in document_info.items()}
+            previous = {
+                "previous_pilot": [item for item in eligible_info if item["record_id"] in aoe_sampling.MANDATORY_PILOTS],
+                "previous_test": [item for item in eligible_info if item["record_id"] in aoe_sampling.PREVIOUS_TEST],
+            }
+            audit.update(
+                eligible=eligible_info,
+                selected={split: [{**item, "document_content_sha256": [materialized[path] for path in item["source_paths"]]}
+                                  for item in items] for split, items in selected_info.items()},
+                populations={**previous, "eligible_pool": eligible_info, **selected_info},
+                manifest=manifest,
+            )
     return artifacts, manifest
 
 
@@ -602,6 +654,14 @@ def validate_selection(manifest):
         test_size = requested["test_size"]
         if any(item["estimated_tokens"] > requested["max_tokens"] for item in pilot + test):
             raise ValueError("selected AOE instance exceeds the token threshold")
+        if manifest.get("sampling_strategy") == aoe_sampling.STRATEGY:
+            if any(manifest["overlap"].values()):
+                raise ValueError("AOE source paths, contents or groups overlap between splits")
+            if not aoe_sampling.MANDATORY_PILOTS.keys() <= {item[id_key] for item in pilot}:
+                raise ValueError("AOE pilot split is missing a mandatory record")
+            if any(aoe_sampling.task_counts(items) != manifest[f"{split}_quotas"]
+                   for split, items in (("pilot", pilot), ("test", test))):
+                raise ValueError("AOE split does not match the requested task quotas")
     else:
         test_size = sum(requested[f"{group}_size"] for group in DOCRED_GROUPS)
     if len(pilot) != requested["pilot_size"] or len(test) != test_size:
@@ -653,11 +713,11 @@ def options():
     return parser.parse_args()
 
 
-def sampling_settings(dataset, args, output):
+def sampling_settings(dataset, args, saved_manifest):
     defaults = DEFAULTS[dataset]
     settings = defaults.copy()
     if args.validate_only:
-        stored = json.loads((output / "manifest.json").read_bytes())["sampling"]
+        stored = saved_manifest["sampling"]
         if stored.keys() != defaults.keys():
             raise ValueError("invalid sampling settings in manifest")
         settings.update(stored)
@@ -677,14 +737,19 @@ def sampling_settings(dataset, args, output):
 
 def main():
     args = options()
-    builders = {"docred": build_docred, "aoe": build_aoe}
-    datasets = tuple(builders) if args.dataset == "all" else (args.dataset,)
+    datasets = tuple(DEFAULTS) if args.dataset == "all" else (args.dataset,)
     failed = False
     for dataset in datasets:
         output = DATA / OUTPUTS[dataset]
         try:
-            settings = sampling_settings(dataset, args, output)
-            artifacts, manifest = builders[dataset](settings, not args.validate_only)
+            saved_manifest = json.loads((output / "manifest.json").read_bytes()) if args.validate_only else None
+            settings = sampling_settings(dataset, args, saved_manifest)
+            if dataset == "aoe":
+                strategy = (saved_manifest.get("sampling_strategy", AOE_LEGACY_STRATEGY)
+                            if args.validate_only else aoe_sampling.STRATEGY)
+                artifacts, manifest = build_aoe(settings, not args.validate_only, strategy=strategy)
+            else:
+                artifacts, manifest = build_docred(settings, not args.validate_only)
             validate_selection(manifest)
             artifacts["manifest.json"] = json_bytes(manifest, pretty=True)
             if args.validate_only:
