@@ -244,6 +244,22 @@ def request_text(provider, api_key, payload, timeout):
     return result
 
 
+def observed_response(provider, response):
+    """Receipt data for the host journal before method-specific parsing."""
+    if provider == "gemini":
+        raw = response.get("usage") or {}
+        usage = ({"input_tokens": raw.get("prompt_tokens"), "output_tokens": raw.get("completion_tokens"),
+                  "total_tokens": raw.get("total_tokens"), "cached_tokens": (raw.get("prompt_tokens_details") or {}).get("cached_tokens"),
+                  "cache_write_tokens": (raw.get("prompt_tokens_details") or {}).get("cache_write_tokens"),
+                  "reasoning_tokens": (raw.get("completion_tokens_details") or {}).get("reasoning_tokens")} if isinstance(raw, dict) and raw else None)
+        return usage, response.get("model"), {k: response[k] for k in ("id", "choices", "error") if k in response}
+    usage = _usage(response)
+    if usage is not None:
+        usage["cache_write_tokens"] = getattr(getattr(response.usage, "input_tokens_details", None), "cache_write_tokens", None)
+    output = [item.model_dump(mode="json") for item in response.output]
+    return usage, response.model, {"id": response.id, "status": response.status, "output": output}
+
+
 def _openai_envelope(content, items):
     calls = [
         {"id": item["call_id"], "type": "function",
@@ -275,7 +291,7 @@ class LLM:
         self, *, model=None, api_key=None, simulated_response=None, provider="openai",
         max_input_tokens=DEFAULT_MAX_INPUT_TOKENS, max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
         max_rounds=DEFAULT_MAX_ROUNDS, max_total_input_tokens=DEFAULT_MAX_TOTAL_INPUT_TOKENS,
-        method_config=None,
+        method_config=None, observer=None,
     ):
         self.model = model
         self.provider = provider
@@ -289,6 +305,7 @@ class LLM:
         self.calls = []
         self.method_trace = {}
         self.method_config = method_config
+        self.observer = observer
         self._assistant_history = {}
         self._responses_history = {}
 
@@ -314,24 +331,57 @@ class LLM:
         return call
 
     def _request(self, call, payload):
+        deadline = None
+        if self.observer is not None:
+            deadline = self.observer.admit("generation", self.provider, call, payload)
+            if deadline is None:
+                call.update(status="request_timeout", error={"message": "Request expired before dispatch."})
+                return None
         print(
             f"Live {self.provider} request for {self.model} | {call['input_utf8_bytes']:,} rendered UTF-8 bytes | "
             f"{call['estimated_input_tokens']:,} estimated input tokens (limit {self.max_input_tokens:,}) | "
             f"maximum output {call['max_output_tokens']:,} tokens",
             flush=True,
         )
+        if deadline is not None and perf_counter() >= deadline:
+            call.update(status="request_timeout", error={"message": "Request expired before dispatch."})
+            self.observer.finish(call, disposition="not_sent", status=call["status"])
+            return None
         started = perf_counter()
         call["api_attempts"] = 1
         try:
-            return request_payload(self.provider, self._api_key, payload)
+            response = (request_payload(self.provider, self._api_key, payload) if deadline is None else
+                        request_payload(self.provider, self._api_key, payload, max(0.001, deadline - perf_counter())))
         except APIError as error:
             call.update(status="provider_error", error=api_error_details(error, self._api_key))
+            if self.observer is not None:
+                call["latency_seconds"] = perf_counter() - started
+                delivery = "response_received" if call["error"].get("http_status") is not None else "delivery_unknown"
+                self.observer.finish(call, disposition=delivery, status="provider_error", response=call["error"])
             return None
         except ValueError as error:
             call.update(status="provider_error", error={"message": safe_error(error, self._api_key)})
+            if self.observer is not None:
+                call["latency_seconds"] = perf_counter() - started
+                self.observer.finish(call, disposition="delivery_unknown", status="provider_error", response=call["error"])
             return None
         finally:
             call["latency_seconds"] = perf_counter() - started
+        if self.observer is not None:
+            try:
+                usage, model, observed = observed_response(self.provider, response)
+            except (TypeError, ValueError, AttributeError) as error:
+                usage, model, observed = None, None, {"observation_error": safe_error(error, self._api_key)}
+            self.observer.finish(call, disposition="response_received", status="received", usage=usage, reported_model=model, response=observed)
+        return response
+
+    def observe_request(self, call, payload, *, simulated=False, blocked=False):
+        if self.observer is not None:
+            self.observer.open("generation", self.provider, call, payload, simulated=simulated, blocked=blocked)
+
+    def observe_result(self, call):
+        if self.observer is not None:
+            self.observer.result("generation", call)
 
     def _restore_assistant_history(self, messages):
         for index, message in enumerate(messages):
@@ -440,11 +490,17 @@ class LLM:
         call = self._bounded_call(
             sent, payload, max_output_tokens=self.max_output_tokens, simulated=simulate is not None,
         )
-        if call.get("input_accepted"):
-            response = simulate(sent) if simulate is not None else self._request(call, payload)
-            if response is not None:
-                return self._agent_reply(response, sent, call, simulated=simulate is not None)
-        return None
+        if self.observer is not None:
+            call["phase"] = "agent_generation"
+        self.observe_request(call, payload, simulated=simulate is not None, blocked=not call.get("input_accepted"))
+        try:
+            if call.get("input_accepted"):
+                response = simulate(sent) if simulate is not None else self._request(call, payload)
+                if response is not None:
+                    return self._agent_reply(response, sent, call, simulated=simulate is not None)
+            return None
+        finally:
+            self.observe_result(call)
 
     def text_request(self, messages, max_output_tokens, *, model=None):
         """Build the provider payload for an independent text request."""
@@ -478,6 +534,13 @@ class LLM:
         payload = self.text_request(sent, max_output_tokens, model=model)
         call = self._bounded_call(sent, payload, max_output_tokens=max_output_tokens, simulated=simulate is not None)
         call.update(phase=phase, **(metadata or {}))
+        self.observe_request(call, payload, simulated=simulate is not None, blocked=not call.get("input_accepted"))
+        try:
+            return self._text_call(call, payload, simulate, transport, deadline)
+        finally:
+            self.observe_result(call)
+
+    def _text_call(self, call, payload, simulate, transport, deadline):
         if not call.get("input_accepted"):
             return None
         if simulate is not None:
@@ -498,6 +561,20 @@ class LLM:
         messages = render_messages(prompt, state)
         byte_count, estimate = measure_input(messages)
         call = self._record_call(messages, byte_count, estimate)
+        simulated = self.simulated_response is not None
+        if self.observer is not None:
+            call["phase"] = "full_document"
+            self.observe_request(call, self.text_request(messages, self.max_output_tokens), simulated=simulated,
+                                 blocked=estimate > self.max_input_tokens and not simulated)
+        try:
+            result = self._invoke(call, messages, estimate)
+            if self.observer is not None:
+                call["raw_response"] = result
+            return result
+        finally:
+            self.observe_result(call)
+
+    def _invoke(self, call, messages, estimate):
         if self.simulated_response is not None:
             call["status"] = "dry_run"
             return self.simulated_response

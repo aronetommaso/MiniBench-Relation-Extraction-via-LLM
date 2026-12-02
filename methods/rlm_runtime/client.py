@@ -60,10 +60,11 @@ def _provider_process(connection, provider, api_key, send_request):
 
 
 class SupervisedTransport:
-    def __init__(self, send_request=request_text):
+    def __init__(self, send_request=request_text, observer=None):
         self.send_request = send_request
         self.process = None
         self.connection = None
+        self.observer = observer
 
     def __call__(self, provider, api_key, payload, deadline, call):
         try:
@@ -82,6 +83,12 @@ class SupervisedTransport:
                                  allow_nan=False).encode("utf-8")
             if len(message) > PROVIDER_MESSAGE_BYTES:
                 return {"status": "input_too_large", "error": {"message": "The provider dispatch frame is too large."}}
+            if self.observer is not None:
+                deadline = self.observer.admit("generation", provider, call, payload, deadline=deadline)
+                if deadline is None:
+                    return {"status": "request_timeout", "error": {"message": "Request expired before dispatch."}}
+                message = json.dumps({"payload": payload, "deadline": deadline}, ensure_ascii=False,
+                                     allow_nan=False).encode("utf-8")
 
             def exchange():
                 self.connection.send_bytes(message)
@@ -89,15 +96,30 @@ class SupervisedTransport:
 
             before(deadline, "request_timeout")
             call["api_attempts"] = 1
-            return bounded_io(exchange, deadline, "request_timeout")
+            result = bounded_io(exchange, deadline, "request_timeout")
+            if self.observer is not None:
+                error = result.get("error") or {}
+                delivery = ("not_sent" if result.get("api_attempts") == 0 else "delivery_unknown"
+                            if result.get("status") in {"provider_error", "request_timeout"} and not error.get("http_status")
+                            and result.get("response_id") is None else "response_received")
+                self.observer.finish(call, disposition=delivery, status=result["status"], usage=result.get("usage"),
+                                     reported_model=result.get("reported_model"), response=result)
+            return result
         except RLMStop as error:
             call["provider_delivery_unknown"] = bool(call["api_attempts"])
+            self._uncertain(call, error.status, error.details)
             self.close()
             return {"status": error.status, "error": error.details}
         except (OSError, EOFError, ValueError):
             call["provider_delivery_unknown"] = bool(call["api_attempts"])
+            self._uncertain(call, "provider_error", {"message": "The trusted provider process failed."})
             self.close()
             return {"status": "provider_error", "error": {"message": "The trusted provider process failed."}}
+
+    def _uncertain(self, call, status, response):
+        if self.observer is not None and call["observation_id"] in self.observer.ledger.intents:
+            self.observer.finish(call, disposition="delivery_unknown" if call["api_attempts"] else "not_sent",
+                                 status=status, response=response)
 
     def close(self):
         if self.process is not None and self.process.pid is not None:
@@ -134,7 +156,8 @@ class Governor:
         self.root_script = root_script
         self.sub_model = config.resolve(llm.provider, llm.model)
         self.deadline = perf_counter() + config.timeout
-        self.transport = transport if transport is not None else SupervisedTransport()
+        self.transport = transport if transport is not None else (
+            SupervisedTransport(observer=llm.observer) if llm.observer is not None else SupervisedTransport())
         self.root_calls = self.subcalls = 0
         self.root_call_id = None
         self.terminal = None
@@ -210,6 +233,8 @@ class Governor:
         self.root_call_id = len(self.llm.calls) + 1
         event = {"iteration": self.root_calls, "call_id": self.root_call_id}
         self.trace["root_iterations"].append(event)
+        if self.llm.observer is not None:
+            self.llm.observer.emit("root_iteration", event, phase="rlm_root", status="started")
         simulated = None
         if self.llm.simulated_response is not None:
             if self.root_calls > len(self.root_script):

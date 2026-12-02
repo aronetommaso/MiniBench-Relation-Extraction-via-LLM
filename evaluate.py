@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from prompts import OUTPUT_KEYS, validate_prediction
 from evaluation import aoe, docred
 from evaluation.cells import validate_config
-from evaluation.common import canonical, digest_bytes, fingerprint, metrics, strict_json
+from evaluation.common import canonical, dataset_artifact_hashes, digest_bytes, fingerprint, metrics, strict_json
 from evaluation.judge import FixtureJudge
 
 
@@ -66,6 +66,8 @@ def load_runs(args):
                 raw, run_id, attempt_id = item["result"], item["run_id"], item["attempt_id"]
                 if item.get("run_mode") is not None:
                     raw = {**raw, "run_mode": item["run_mode"]}
+                if item.get("execution_state") in PENDING:
+                    raw = {**raw, "native_extraction_status": raw.get("status"), "status": item["execution_state"]}
                 attempt = item["attempt"]
                 if type(attempt) is not int or attempt < 1:
                     raise ValueError("invalid attempt number")
@@ -115,8 +117,7 @@ def load_datasets(root, runs, manifest):
     for dataset in sorted({raw["dataset"] for _, _, raw, _ in runs}):
         directory, id_key = DATASETS[dataset]
         path = root / directory
-        artifacts = {file.relative_to(path).as_posix(): digest_bytes(file.read_bytes())
-                     for file in sorted(path.rglob("*")) if file.is_file()}
+        artifacts = dataset_artifact_hashes(path)
         source = strict_json((path / "manifest.json").read_bytes())
         snapshot = {"revision": source["revision"], "manifest_sha256": artifacts["manifest.json"],
                     "snapshot_sha256": fingerprint(artifacts)}
@@ -161,7 +162,8 @@ def evaluate_run(run, record, reference, vocabulary, config, protocol, evaluatio
     score = {"assessment_id": scope, "run_id": run_id, "attempt_id": attempt_id, "synthetic": synthetic,
              **{field: raw.get(field) for field in IDENTITY_FIELDS}, "task": record.get("task", "docred"),
              "protocol": "docred-v1" if dataset == "docred" else protocol, "raw_reference": raw_ref,
-             "gold_reference": reference, "extraction_status": status, "extraction_error": raw.get("error"),
+             "gold_reference": reference, "extraction_status": status, "native_extraction_status": raw.get("native_extraction_status", status),
+             "extraction_error": raw.get("error"),
              "prediction_valid": None, "end_to_end_empty_prediction": False}
     if dataset == "aoe":
         score["source_documents"] = record["documents"]

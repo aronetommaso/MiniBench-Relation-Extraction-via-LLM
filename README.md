@@ -406,6 +406,47 @@ Pilot calibration will deduplicate repeated gold/prediction pairs and verify rep
 
 Run the evaluation fixtures with `python -m pytest tests/evaluation/ -q`. The assignment test checks optimal credit and cardinality against exhaustive enumeration on small sparse graphs.
 
+## Milestone 8 — Experiment runner
+
+Plan and execute the existing six extraction configurations with `run_experiments.py`. The `experiment-config-v1` files in `configs/` define the split, datasets, explicit provider/model backbones, method variants, seed, repetitions, cache policy and regime. Optional `instance_ids` and `method_ids` filter the selected matrix. `native_workflow` uses the ordinary benchmark defaults, a homogeneous RLM, one repetition and `cold_per_attempt`. The `ablation` regime can declare effective overrides or `shared_per_experiment`. Both execute sequentially. The seed fixes plan ordering only.
+
+The planner reads the processed manifests and runs offline preflight checks with the resolved options. A preflight warning is advisory. Each adapter applies its own limits during execution. Known static incompatibilities remain in the plan. Required local tokenizer and Docker prerequisites are checked without staging dependencies or pulling images. Plan output includes the full plan and preflight with `--json`.
+
+```powershell
+& .\.venv\Scripts\python.exe .\run_experiments.py --config .\configs\pilot_v1.json --plan
+& .\.venv\Scripts\python.exe .\run_experiments.py --config .\configs\pilot_v1.json --dry-run
+& .\.venv\Scripts\python.exe .\run_experiments.py --status .\results\pilot_v1 --json
+& .\.venv\Scripts\python.exe .\run_experiments.py --resume .\results\pilot_v1
+& .\.venv\Scripts\python.exe .\evaluate.py --experiment .\results\pilot_v1 --dataset-root .\data --synthetic
+```
+
+The default pilot expands to 66 runs. Simulations execute the real adapters, including the isolated Docker worker for RLM and scripted embedding vectors for DeepRead Vector and Hybrid. They make zero provider attempts. Structural success and extraction quality have separate artifacts. Evaluation still runs separately.
+
+### Frozen identity, authorization and retries
+
+The plan records hashes of the processed dataset trees, source and submodule revisions, code identity, dependency versions, prompt versions, and all effective method and campaign settings. Run IDs hash the experiment, immutable inputs, condition and repetition. Each run has sequential attempt IDs `a0001`, `a0002`, and so on. The evaluator selects attempt 1. The frozen plan enforces one configuration per comparison group.
+
+Live requires a clean checkout, a verified pricing file, explicit `limits` and approval of the exact plan hash. Prepare a distinct experiment ID for live. `limits` includes positive `max_generation_attempts`, `max_embedding_attempts`, `campaign_timeout_seconds` and decimal-string `max_cost_usd`. `request_timeout_seconds` defaults to 60 and `instance_timeout_seconds` is optional. The ordinary `benchmark.py` live command retains the explicit pilot-instance safeguard. The runner resolves credentials after authorization and saves neither keys nor authorization headers.
+
+```powershell
+& .\.venv\Scripts\python.exe .\run_experiments.py --config .\configs\my_live_pilot.json --pricing .\configs\my_verified_prices.json --plan
+& .\.venv\Scripts\python.exe .\run_experiments.py --config .\configs\my_live_pilot.json --pricing .\configs\my_verified_prices.json --live --approve-plan $planSha256
+```
+
+A future live test also requires `--allow-test` and a `pilot-freeze-v1` artifact via `--pilot-freeze`. Plan with the freeze present so the approval includes its contents. The freeze identifies the completed matching live pilot by `pilot_experiment_id` and `pilot_manifest_sha256`, the `dataset_snapshots`, `conditions_sha256`, `pricing_sha256`, frozen `test_limits`, and the `evaluation_protocol`, `evaluation_config_sha256` and `analysis_config_sha256`. A hybrid primary requires a verified calibration report path and hash under the pilot directory. Availability and prices for real accounts are prerequisites for a later pilot.
+
+Resume preserves the frozen mode and date of first start. It continues runs that have never started, in their original order. Completed attempts, terminal failures and uncertain requests remain available as recorded. Live resume requires `--approve-plan` again and a saved test campaign also requires `--allow-test`. To restart a failed or uncertain run from fresh method state, add `--retry <run-id> --ack-previous-attempt <attempt-id>`. An interrupted model trajectory has no continuation from its old memory or REPL session.
+
+### Journal, resources and evaluation
+
+Under `results/<experiment-id>/`, `configuration.json` and `execution_plan.json` are frozen. Each attempt has `attempt.json` and a chained `events.jsonl`. Events refer to SHA-256 payloads in `payloads/sha256/`. `event-v1` includes run, attempt, sequence, time, type, status, phase, call and parent IDs, source references and payload identity. The journal captures completed retrieval, document reads, accepted and rejected memories, REPL cells and leaf calls during execution. Generation receipts and embedding usage are separated from logical requests. The checksummed `run-v1` records in `predictions/` retain the original result, with execution state recorded alongside it. `experiment_manifest.json` is directly usable by `evaluate.py` and is a projection of the durable attempt records.
+
+The single-writer OS lock survives as a file and is released on process exit. Recovery verifies hash chains, retains incomplete final bytes under the attempt's `recovery/` directory, and rebuilds state and prediction indexes from sealed artifacts. Unsealed started attempts become `interrupted` or `delivery_unknown` depending on their dispatch records. An observed provider invocation is local evidence. A crash or transport loss can still leave delivery and billing unresolved. Recovery never replays those requests automatically. The filesystem protocol is designed for process interruption. Windows directory metadata durability after sudden power loss still depends on the filesystem.
+
+The versioned `pricing-v1` input uses `currency: USD`, `pricing_date`, `mode: verified` and `profiles`. Each profile has provider, model, `kind`, official source link, input token cap, input rate per million and allowed reported model aliases. Generation adds an output cap, `request_caps_billed_output`, cached input, cache-write and output rates, and `reasoning_in_output`. Embedding adds `use_reference_tokens`, enabled only when the verified tokenizer is the billing basis. The supplied test profiles contain synthetic pricing. Prepare verified profiles from official model and billing documentation before a future live run.
+
+The runner reserves the documented upper billing envelope before dispatch and reconciles each response once. Incomplete usage or uncertain delivery retains its reservation. Further independent runs may proceed within the remaining covered budget. An out-of-envelope outcome pauses the campaign. `execution_summary.json` and `accounting/resource_summary.json` report coverage, known subtotals, reserved exposure and breakdowns by attempt and phase. A dry run records logical calls with zero real attempts and zero cost. Local document cache isolation is separate from provider-side prompt caching. The monetary guard estimates local exposure and provider billing can differ. The duration limit includes downtime. Ordinary SDK timeouts are best-effort transport limits. RLM also uses its existing supervised deadlines.
+
 ## Method repositories inspected
 
 DeepRead publishes an official Markdown entry point and BM25 retrieval. MemAgent publishes a quickstart and its original RL checkpoints. Using a shared LLM later will reproduce the MemAgent workflow with that backbone. Reproducing the original RL experiment requires the original checkpoints. [DeepRead](https://github.com/Zhanli-Li/DeepRead) · [MemAgent](https://github.com/BytedTsinghua-SIA/MemAgent)

@@ -122,7 +122,8 @@ def parse_prediction(task, raw):
     return "success", prediction, None
 
 
-def run_instance(args, directory, id_key, split, record, model, api_key, embedding_api_key=None):
+def run_instance(args, directory, id_key, split, record, model, api_key, embedding_api_key=None, *,
+                 observer=None, embedding_cache_dir=None):
     started = perf_counter()
     extract, revision, prompt_version = METHODS[args.method]
     deepread = args.method == "deepread"
@@ -136,7 +137,8 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
         if args.embedding_settings is not None:
             embeddings = Embeddings(
                 args.embedding_settings, api_key=embedding_api_key, simulated=not args.live,
-                cache_dir=CACHE / "embeddings", tokenizer_path=CACHE / "tokenizers" / VOCABULARY_FILE,
+                cache_dir=embedding_cache_dir if embedding_cache_dir is not None else CACHE / "embeddings",
+                tokenizer_path=CACHE / "tokenizers" / VOCABULARY_FILE, observer=observer,
             )
         method_config = deepread_adapter.RetrievalConfig(args.retrieval, args.retrieval_top_k, embeddings)
         prompt_version = method_config.prompt_version
@@ -156,7 +158,7 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
         max_output_tokens=args.max_output_tokens,
         max_rounds=args.max_rounds,
         max_total_input_tokens=args.max_total_input_tokens,
-        method_config=method_config,
+        method_config=method_config, observer=observer,
     )
     raw = prediction = None
     error = None
@@ -165,6 +167,8 @@ def run_instance(args, directory, id_key, split, record, model, api_key, embeddi
     except (OSError, ValueError, KeyError, TypeError) as exc:
         status, error = "input_error", {"message": str(exc)}
     else:
+        if observer is not None:
+            observer.emit("inference_input", {"task": task, "documents": documents}, status="prepared")
         try:
             raw = extract(task, documents, llm)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, ImportError) as exc:
@@ -274,7 +278,7 @@ def benchmark_git_state():
     return revision.stdout.strip(), bool(status.stdout.strip())
 
 
-def main(argv=None):
+def benchmark_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--method", required=True, choices=tuple(METHODS))
     parser.add_argument("--dataset", required=True, choices=tuple(DATASETS))
@@ -317,16 +321,21 @@ def main(argv=None):
     for field in rlm_options[1:]:
         group.add_argument(f"--rlm-{field.replace('_', '-')}", type=positive_int,
                            help=f"RLM {field.replace('_', ' ')} (default: {getattr(rlm_defaults, field)}).")
-    args = parser.parse_args(argv)
+    return parser
 
-    if args.live and not args.instance:
-        parser.error("--live requires one explicit pilot --instance.")
+
+def resolve_options(args):
+    """Resolve method defaults for either entry point without reading credentials."""
+    defaults = EmbeddingSettings()
+    memory_defaults = memagent_adapter.MemAgentConfig()
+    rlm_options = ("sub_model", "max_iterations", "max_subcalls", "max_subcall_output_tokens",
+                   "request_timeout", "cell_timeout", "timeout")
     memagent = args.method == "memagent"
     rlm = args.method == "rlm"
     if not memagent and any((args.chunk_size, args.memory_size, args.max_memory_output_tokens)):
-        parser.error("Chunk and memory options require --method memagent.")
+        raise ValueError("Chunk and memory options require --method memagent.")
     if not rlm and any(getattr(args, f"rlm_{field}") is not None for field in rlm_options):
-        parser.error("RLM options require --method rlm.")
+        raise ValueError("RLM options require --method rlm.")
     if rlm:
         args.rlm_config = rlm_adapter.RLMConfig(**{
             field: value for field in rlm_options if (value := getattr(args, f"rlm_{field}")) is not None
@@ -339,22 +348,34 @@ def main(argv=None):
     embedding_options = (args.embedding_model, args.embedding_batch_size,
                          args.max_embedding_input_tokens, args.max_embedding_api_attempts)
     if args.method != "deepread" and any((args.retrieval, args.retrieval_top_k, *embedding_options)):
-        parser.error("Retrieval and embedding options require --method deepread.")
+        raise ValueError("Retrieval and embedding options require --method deepread.")
     args.retrieval = args.retrieval or "bm25"
     args.retrieval_top_k = args.retrieval_top_k or 2
     args.embedding_settings = None
     if args.retrieval == "bm25":
         if any(embedding_options):
-            parser.error("Embedding options require --retrieval vector or hybrid.")
+            raise ValueError("Embedding options require --retrieval vector or hybrid.")
     else:
         if args.embedding_batch_size is not None and args.embedding_batch_size > MAX_BATCH_ITEMS:
-            parser.error(f"--embedding-batch-size must be at most {MAX_BATCH_ITEMS}.")
+            raise ValueError(f"--embedding-batch-size must be at most {MAX_BATCH_ITEMS}.")
         args.embedding_settings = EmbeddingSettings(
             model=args.embedding_model or defaults.model,
             batch_size=args.embedding_batch_size or defaults.batch_size,
             max_input_tokens=args.max_embedding_input_tokens or defaults.max_input_tokens,
             max_api_attempts=args.max_embedding_api_attempts or defaults.max_api_attempts,
         )
+    return args
+
+
+def main(argv=None):
+    parser = benchmark_parser()
+    args = parser.parse_args(argv)
+    if args.live and not args.instance:
+        parser.error("--live requires one explicit pilot --instance.")
+    try:
+        resolve_options(args)
+    except ValueError as exc:
+        parser.error(str(exc))
     directory, id_key = DATASETS[args.dataset]
     directory = DATA / directory
     embedding_api_key = None
@@ -368,7 +389,7 @@ def main(argv=None):
             default_models = {"gemini": DEFAULT_GEMINI_MODEL, "openai": DEFAULT_OPENAI_MODEL}
             model = args.model or (default_models[args.provider] if args.method != "vcl" else None)
             api_key = None
-        if rlm:
+        if args.method == "rlm":
             args.rlm_config.resolve(args.provider, model)
     except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))

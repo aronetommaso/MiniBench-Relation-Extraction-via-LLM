@@ -16,6 +16,11 @@ def fingerprint(value):
     return digest_bytes(canonical(value))
 
 
+def dataset_artifact_hashes(directory):
+    return {file.relative_to(directory).as_posix(): digest_bytes(file.read_bytes())
+            for file in sorted(directory.rglob("*")) if file.is_file()}
+
+
 def strict_json(data):
     def unique(pairs):
         obj = {}

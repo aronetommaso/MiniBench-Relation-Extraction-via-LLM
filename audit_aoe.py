@@ -58,15 +58,19 @@ def inspect_deepread(task, documents, tokenizer, embeddings):
     }
 
 
-def inspect_provider(task, documents, provider, model, tokenizer, mem_config, mem_upstream):
+def inspect_full(task, documents, provider, model, **limits):
     simulated = json.dumps({OUTPUT_KEYS[task["dataset"]]: []})
-    vcl_client = LLM(model=model, provider=provider, simulated_response=simulated)
+    vcl_client = LLM(model=model, provider=provider, simulated_response=simulated, **limits)
     vcl.extract(task, documents, vcl_client)
     call, = vcl_client.calls
-    full = {"status": VIOLATION if call["would_exceed_input_limit"] else COMPATIBLE,
+    return {"status": VIOLATION if call["would_exceed_input_limit"] else COMPATIBLE,
             "estimated_input_tokens": call["estimated_input_tokens"], "rendered_prompt_utf8_bytes": call["input_utf8_bytes"]}
 
-    mem_client = LLM(model=model, provider=provider, simulated_response=simulated, max_rounds=memagent.DEFAULT_MAX_ROUNDS)
+
+def inspect_memory(task, documents, provider, model, tokenizer, mem_config, mem_upstream, **limits):
+    simulated = json.dumps({OUTPUT_KEYS[task["dataset"]]: []})
+    mem_client = LLM(model=model, provider=provider, simulated_response=simulated,
+                     **{"max_rounds": memagent.DEFAULT_MAX_ROUNDS, **limits})
     plan = memagent.plan_instance(task, documents, mem_client, mem_config, mem_upstream, tokenizer).trace
     preflight = plan["preflight"]
     exceeds = any(preflight[key] for key in ("round_limit_exceeded", "known_request_limit_exceeded", "known_total_limit_exceeded"))
@@ -74,9 +78,13 @@ def inspect_provider(task, documents, provider, model, tokenizer, mem_config, me
     memory = {key: plan[key] for key in ("serialized_document_tokens", "task_instruction_tokens", "chunk_count",
                                          "planned_generation_calls", "max_chunk_reference_tokens", "preflight")}
     memory["status"] = VIOLATION if exceeds else RISK if risk else COMPATIBLE
+    return memory
 
-    client = LLM(model=model, provider=provider, simulated_response=simulated, max_rounds=DEFAULT_MAX_ROUNDS)
-    config = rlm.RLMConfig()
+
+def inspect_rlm(task, documents, provider, model, config, **limits):
+    simulated = json.dumps({OUTPUT_KEYS[task["dataset"]]: []})
+    client = LLM(model=model, provider=provider, simulated_response=simulated,
+                 **{"max_rounds": DEFAULT_MAX_ROUNDS, **limits})
     context = rlm.serialize_context(documents)
     system = rlm.root_system_prompt(config, client)
     engine = create_engine(Governor(client, config, {}, rlm.LEAF_SYSTEM), system, len(documents))
@@ -90,7 +98,13 @@ def inspect_provider(task, documents, provider, model, tokenizer, mem_config, me
     recursive = {"status": VIOLATION if exceeds else COMPATIBLE, "trajectory": UNKNOWN,
                  "serialized_context_utf8_bytes": len(context.encode("utf-8")), "initial_ipc_frame_bytes": ipc_bytes,
                  "initial_root_request_utf8_bytes": root_bytes, "initial_root_estimated_input_tokens": estimate}
-    return {"vcl": full, "memagent": memory, "rlm": recursive}
+    return recursive
+
+
+def inspect_provider(task, documents, provider, model, tokenizer, mem_config, mem_upstream):
+    return {"vcl": inspect_full(task, documents, provider, model),
+            "memagent": inspect_memory(task, documents, provider, model, tokenizer, mem_config, mem_upstream),
+            "rlm": inspect_rlm(task, documents, provider, model, rlm.RLMConfig())}
 
 
 def feasibility(data_root):

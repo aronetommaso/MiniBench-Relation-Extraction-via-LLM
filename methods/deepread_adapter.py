@@ -2,6 +2,7 @@
 
 import builtins
 from copy import deepcopy
+from time import perf_counter
 from dataclasses import dataclass
 from functools import cache
 from importlib.util import module_from_spec, resolve_name, spec_from_file_location
@@ -276,6 +277,8 @@ def _prepare_vector_index(index, config):
 
 def extract(task, documents, llm):
     """Execute the original agent loop and return the provider's final or partial text."""
+    observer = llm.observer
+    indexed_at = perf_counter()
     index, sources = build_index(task, documents)
     config = llm.method_config or RetrievalConfig()
     settings = config.agent_settings()
@@ -294,6 +297,11 @@ def extract(task, documents, llm):
         "termination_reason": None,
     }
     llm.method_trace = trace
+    if observer is not None:
+        observer.emit("document_index", {"sources": sources, "directory": trace["directory"],
+                      "nodes": [{"doc_id": doc_id, "node_id": node_id, "paragraph_count": len(node.get("paragraphs", []))}
+                                for doc_id, nodes in index.nodes_by_doc.items() for node_id, node in nodes.items()]},
+                      phase="index", status="completed", duration=perf_counter() - indexed_at)
     original_read_section = index.read_section
 
     def read_section(doc_id, node_id, start_paragraph, end_paragraph, include_images=True):
@@ -311,10 +319,24 @@ def extract(task, documents, llm):
 
     class Logger:
         round = 0
+        tool_started = None
 
         def log(self, event, **payload):
             self.round = payload.get("round", self.round)
             events.append({"event": event, "round": self.round, **deepcopy(payload)})
+            if observer is None:
+                return
+            parent = observer.parents.get(("round", self.round))
+            if event == "tool_call":
+                self.tool_started = perf_counter()
+                observer.active_tool = observer.emit("retrieval_request", events[-1], phase="retrieval", status="started", parent=parent)
+            elif event == "tool_result":
+                kind = "document_read" if payload.get("tool") == "read_section" else "retrieval_result"
+                observer.emit(kind, events[-1], phase="retrieval", status="completed" if payload.get("ok") else "failed",
+                              parent=observer.active_tool, duration=None if self.tool_started is None else perf_counter() - self.tool_started)
+                observer.active_tool = None
+            elif event not in {"llm_request", "llm_response"}:
+                observer.emit("final_submission" if event == "final_answer" else "deepread_event", events[-1], phase="deepread", parent=parent)
 
     logger = Logger()
     original_prompt = load_upstream()["prompt.system"].build_system_prompt
@@ -354,7 +376,10 @@ def extract(task, documents, llm):
     )
     try:
         if config.mode != "bm25":
+            embedded_at = perf_counter()
             _prepare_vector_index(index, config)
+            if observer is not None:
+                observer.emit("embedding_index", phase="index", status="completed", duration=perf_counter() - embedded_at)
             # Only the local hooks handle authentication. A sentinel prevents
             # upstream from consulting its separate embedding environment.
             settings.update(embedding_model=config.embeddings.settings.model, embed_api_key="local-transport",

@@ -275,6 +275,9 @@ def extract(task, documents, llm):
         return None
 
     trace.update(plan.trace)
+    if llm.observer is not None:
+        llm.observer.emit("memory_plan", {"serialized_context": "".join(chunk.text for chunk in plan.chunks), **plan.trace},
+                          phase="memory_update", status="prepared")
     preflight = trace["preflight"]
     for flag, status, message in [
         ("round_limit_exceeded", "max_rounds_reached",
@@ -312,6 +315,11 @@ def extract(task, documents, llm):
             "reference_tokens": count, "status": status, "error": error,
         })
         chunk_trace["status"] = status
+        if llm.observer is not None:
+            call_id = call.get("observation_id")
+            llm.observer.emit("memory_update", {**trace["memory_updates"][-1], "chunk": chunk_trace,
+                              "memory_capacity": config.memory_size}, phase="memory_update", status=status,
+                              call_id=call_id, parent=llm.observer.parents.get(call_id), sources=chunk.source_refs)
         if status != "completed":
             _stop(trace, status, error)
             return None
@@ -326,6 +334,10 @@ def extract(task, documents, llm):
         "round": call["round"], "call_index": len(llm.calls) - 1, "status": call["status"], "error": call["error"],
         "raw_response": call.get("raw_response"),
     }
+    if llm.observer is not None:
+        call_id = call.get("observation_id")
+        llm.observer.emit("memory_final", {**trace["final_generation"], "final_memory": memory}, phase="final_generation",
+                          status=call["status"], call_id=call_id, parent=llm.observer.parents.get(call_id))
     if call["status"] == "completed":
         trace["termination_reason"] = "final_answer"
         return result

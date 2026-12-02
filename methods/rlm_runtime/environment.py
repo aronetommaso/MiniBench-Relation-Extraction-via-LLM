@@ -92,6 +92,9 @@ class DockerEnvironment:
             raise RLMStop("context_too_large", str(error)) from error
         self.governor.trace["initial_ipc_bytes"] = len(packet)
         deadline = min(self.governor.deadline, perf_counter() + STARTUP_SECONDS)
+        observer = self.governor.llm.observer
+        if observer is not None:
+            observer.emit("sandbox_start", {"container": self.name, "image": IMAGE, "initial_ipc_bytes": len(packet)}, phase="sandbox")
         try:
             ready = self._command(["info", "--format", "{{.OSType}}/{{.Architecture}}"], deadline)
             if ready.returncode != 0 or ready.stdout.strip() not in {b"linux/x86_64", b"linux/amd64"}:
@@ -118,6 +121,8 @@ class DockerEnvironment:
             response = self._read(deadline, "sandbox_start_timeout")
             if response != self._envelope("ready"):
                 raise FrameError("Unexpected REPL startup response.")
+            if observer is not None:
+                observer.emit("sandbox_ready", {"container": self.name}, phase="sandbox", status="completed")
         except subprocess.TimeoutExpired as error:
             raise RLMStop("sandbox_start_timeout", "Docker REPL startup timed out.") from error
         except (OSError, EOFError) as error:
@@ -161,14 +166,22 @@ class DockerEnvironment:
         self.cell += 1
         event = {"cell": self.cell, "root_iteration": self.governor.root_calls, "code": code, "subcall_indices": []}
         self.governor.trace["repl_executions"].append(event)
+        observer = self.governor.llm.observer
+        parent = None if observer is None else observer.parents.get(("native_call", self.governor.root_call_id))
         if self.final is not None:
             event["status"] = "skipped_after_submission"
+            if observer is not None:
+                observer.emit("repl_execution", event, phase="repl", parent=parent, status=event["status"])
             return self.result_type(stdout="", stderr="", locals={})
 
         started = perf_counter()
         deadline = min(self.governor.deadline, started + self.governor.config.cell_timeout)
         timeout_status = "instance_timeout" if deadline == self.governor.deadline else "cell_timeout"
         expected = 1
+        start = None
+        if observer is not None:
+            start = observer.emit("repl_cell_start", event, phase="repl", parent=parent, status="started")
+            observer.parents["cell", self.cell] = start
         try:
             self._write(frame(self._envelope("execute", cell=self.cell, code=code)), deadline, timeout_status)
             while True:
@@ -190,6 +203,8 @@ class DockerEnvironment:
             self.final = final
             event.update(status="completed" if ok else "recoverable_error", stdout=stdout, stderr=stderr,
                          discarded_characters=response["discarded"], variables=names, final_submission=final is not None)
+            if observer is not None and final is not None:
+                observer.emit("final_submission", {"cell": self.cell, "content": final}, phase="repl", parent=start, status="observed")
             return self.result_type(
                 stdout=stdout, stderr=stderr, locals=dict.fromkeys(names, ""),
                 final_answer=final, execution_time=perf_counter() - started,
@@ -205,6 +220,9 @@ class DockerEnvironment:
             raise self.governor.latch(error)
         finally:
             event["latency_seconds"] = perf_counter() - started
+            if observer is not None:
+                observer.emit("repl_execution", event, phase="repl", parent=start, duration=event["latency_seconds"],
+                              status=event.get("status", "interrupted"))
 
     def cleanup(self):
         try:

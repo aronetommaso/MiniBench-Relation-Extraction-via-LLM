@@ -104,6 +104,7 @@ def create_engine(governor, root_system, document_count):
     modules = load_upstream()
     upstream = modules["rlm.core.rlm"]
     types = modules["rlm.core.types"]
+    cancellation = modules["rlm.utils.exceptions"].CancellationError
 
     def summary(calls):
         usage = aggregate_usage(calls)
@@ -144,6 +145,11 @@ def create_engine(governor, root_system, document_count):
                 self.worker.load_context(prompt)
                 handler = upstream.LMHandler(RootBridge(governor.llm.model))
                 yield handler, self.worker
+            except cancellation:
+                if governor.llm.observer is None:
+                    raise
+                # The upstream loop wraps Ctrl+C while the campaign owns interruption recovery.
+                raise KeyboardInterrupt from None
             except RLMStop as error:
                 raise governor.latch(error)
             except FrameError as error:

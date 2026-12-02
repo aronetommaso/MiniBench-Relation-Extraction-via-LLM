@@ -101,7 +101,7 @@ def _save_matrix(path, metadata, matrix):
 
 
 class Embeddings:
-    def __init__(self, settings, *, api_key, simulated, cache_dir, tokenizer_path):
+    def __init__(self, settings, *, api_key, simulated, cache_dir, tokenizer_path, observer=None):
         self.settings = settings
         self.dimensions = EMBEDDING_MODELS[settings.model]
         self._api_key = api_key
@@ -113,6 +113,7 @@ class Embeddings:
         self.attempts = 0
         self.calls = []
         self.documents = []
+        self.observer = observer
 
     def summary(self):
         phases = {}
@@ -187,7 +188,7 @@ class Embeddings:
                 required_attempts=self.attempts + attempts, max_api_attempts=self.settings.max_api_attempts,
             )
 
-    def _request(self, texts, tokens, phase, doc_id):
+    def _request(self, texts, tokens, phase, doc_id, references=()):
         self._check_budget(tokens, 1)
         self.tokens += tokens
         self.attempts += 1
@@ -197,6 +198,10 @@ class Embeddings:
             "api_attempts": 0, "error": None, "simulated": self.simulated,
         }
         self.calls.append(call)
+        payload = {"model": self.settings.model, "input": texts, "encoding_format": "float"}
+        if self.observer is not None:
+            call.update(dimensions=self.dimensions, source_references=references)
+            self.observer.open("embedding", "openai", call, payload, simulated=self.simulated)
         started = perf_counter()
         try:
             if self.simulated:
@@ -206,11 +211,24 @@ class Embeddings:
                     for text in texts
                 ]
             else:
-                with llm.OpenAI(api_key=self._api_key, base_url=llm.API_URLS["openai"], max_retries=0) as client:
+                options = {}
+                if self.observer is not None:
+                    deadline = self.observer.admit("embedding", "openai", call, payload)
+                    if deadline is None:
+                        raise EmbeddingError("embedding_request_timeout", "Request expired before dispatch.")
+                    options["timeout"] = max(0.001, deadline - perf_counter())
+                with llm.OpenAI(api_key=self._api_key, base_url=llm.API_URLS["openai"], max_retries=0, **options) as client:
+                    if self.observer is not None and perf_counter() >= deadline:
+                        self.observer.finish(call, disposition="not_sent", status="embedding_request_timeout")
+                        raise EmbeddingError("embedding_request_timeout", "Request expired before dispatch.")
                     call["api_attempts"] = 1
-                    response = client.embeddings.create(model=self.settings.model, input=texts, encoding_format="float")
+                    response = client.embeddings.create(**payload)
                 call["reported_model"] = response.model
                 call["usage_input_tokens"] = getattr(response.usage, "prompt_tokens", None)
+                if self.observer is not None:
+                    self.observer.finish(call, disposition="response_received", status="received", reported_model=response.model,
+                                         usage={"input_tokens": call["usage_input_tokens"], "total_tokens": getattr(response.usage, "total_tokens", None)},
+                                         response={"vectors": len(response.data), "dimensions": self.dimensions})
                 indexed = {entry.index: entry.embedding for entry in response.data}
                 if (len(response.data) != len(texts)
                         or any(type(entry.index) is not int for entry in response.data)
@@ -224,16 +242,28 @@ class Embeddings:
             raise
         except (APIError, ValueError, TypeError, AttributeError) as error:
             call["error"] = llm.api_error_details(error, self._api_key)
+            if self.observer is not None and call["api_attempts"] and call["observation_id"] not in self.observer.ledger.outcomes:
+                disposition = "response_received" if call["error"].get("http_status") is not None else "delivery_unknown"
+                self.observer.finish(call, disposition=disposition, status="embedding_provider_error", response=call["error"])
             raise EmbeddingError("embedding_provider_error", **call["error"]) from error
         finally:
             call["latency_seconds"] = perf_counter() - started
+            if self.observer is not None:
+                resolved = call["observation_id"] in self.observer.ledger.outcomes
+                call["status"] = "completed" if not call["error"] and (resolved or self.simulated) else "failed" if call["error"] else "interrupted"
+                self.observer.result("embedding", call)
 
-    def embed(self, texts, *, phase, doc_id=None, counts=None):
+    def embed(self, texts, *, phase, doc_id=None, counts=None, references=()):
         try:
             if counts is None:
                 counts = self._count(texts, [{"phase": phase, "doc_id": doc_id}] * len(texts))
-            return [vector for batch, tokens in self._batches(texts, counts)
-                    for vector in self._request(batch, tokens, phase, doc_id)]
+            offset = 0
+            vectors = []
+            for batch, tokens in self._batches(texts, counts):
+                end = offset + len(batch)
+                vectors.extend(self._request(batch, tokens, phase, doc_id, references[offset:end]))
+                offset = end
+            return vectors
         except EmbeddingError as error:
             error.details.setdefault("phase", phase)
             error.details.setdefault("doc_id", doc_id)
@@ -276,7 +306,8 @@ class Embeddings:
                         end = batch_offset + len(batch)
                         if batch != texts[batch_offset:end]:
                             raise EmbeddingError("invalid_embeddings", "Unexpected upstream embedding input order.")
-                        result = self.embed(batch, phase="document", doc_id=doc_id, counts=counts[batch_offset:end])
+                        references = tuple(dict(ref, doc_id=doc_id) for ref in refs[batch_offset:end]) if self.observer else ()
+                        result = self.embed(batch, phase="document", doc_id=doc_id, counts=counts[batch_offset:end], references=references)
                         batch_offset = end
                         return result
 
@@ -296,6 +327,8 @@ class Embeddings:
                     "counted_input_tokens": sum(counts), "inputs_sha256": metadata["inputs_sha256"],
                     "coordinates": refs,
                 })
+                if self.observer is not None:
+                    self.observer.emit("embedding_index_document", self.documents[-1], phase="document", status=cache_status)
                 matrices.append(matrix)
                 coordinates.extend(refs)
 
