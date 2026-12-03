@@ -529,3 +529,7 @@ Evaluate, analyze, and render independently by naming the lane with `--target si
 ```powershell
 & $python .\main.py --target simulation --evaluate --analyze --report --regenerate
 ```
+
+## Resource sensitivity study
+
+The post-hoc study preserves the original GPT-6 Luna campaigns as the resource-constrained baseline. Its [audit, screening configurations, selection rules and PowerShell commands](RESOURCE_SENSITIVITY.md) cover the separate relaxed-resource regime.

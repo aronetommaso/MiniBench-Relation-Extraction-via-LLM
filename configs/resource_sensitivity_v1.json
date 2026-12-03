@@ -1,0 +1,28 @@
+{
+  "schema_version": "resource-sensitivity-study-v1",
+  "baseline": "resource_constrained_baseline",
+  "follow_up": "relaxed_resource_limits",
+  "design": "post_hoc_resource_sensitivity",
+  "pilot_template": "configs/pilot_openai_luna_v2.json",
+  "test_template": "configs/benchmark_openai_luna_v2.json",
+  "pricing": "configs/pricing_openai_luna_v1.json",
+  "minimum_quality_delta": -0.05,
+  "near_limit_utilization": 0.8,
+  "conditions": [
+    {"id":"embed64","methods":["deepread_vector","deepread_hybrid"],"instances":["academic_OpenBookQA_1_en","academic_21_0_en"],"overrides":{"max_embedding_api_attempts":64},"spend_usd":"0.22"},
+    {"id":"embed128","methods":["deepread_vector","deepread_hybrid"],"instances":["academic_OpenBookQA_1_en","academic_21_0_en"],"overrides":{"max_embedding_api_attempts":128},"spend_usd":"0.22","optional":"64 approaches or hits the request limit"},
+    {"id":"embed150k","methods":["deepread_vector","deepread_hybrid"],"instances":["academic_OpenBookQA_1_en","academic_31_0_en"],"overrides":{"max_embedding_api_attempts":64,"max_embedding_input_tokens":150000},"spend_usd":"0.22","optional":"separate from the 25-run screen; requires evidence of cumulative token pressure"},
+    {"id":"embed100k_control","methods":["deepread_vector","deepread_hybrid"],"instances":["academic_OpenBookQA_1_en","academic_31_0_en"],"overrides":{"max_embedding_api_attempts":64},"spend_usd":"0.22","optional":"matched control if the separate 150k comparison is authorized"},
+    {"id":"output8192_bm25","methods":["deepread_bm25"],"instances":["medical_eb-12-139_table4_5_en"],"overrides":{"max_output_tokens":8192},"spend_usd":"0.14"},
+    {"id":"output16384_bm25","methods":["deepread_bm25"],"instances":["medical_eb-12-139_table4_5_en"],"overrides":{"max_output_tokens":16384},"spend_usd":"0.14"},
+    {"id":"output8192_rlm","methods":["rlm"],"instances":["docred-dev-0489"],"overrides":{"max_output_tokens":8192,"rlm_max_subcall_output_tokens":8192},"spend_usd":"0.12"},
+    {"id":"output16384_rlm","methods":["rlm"],"instances":["docred-dev-0489"],"overrides":{"max_output_tokens":16384,"rlm_max_subcall_output_tokens":16384},"spend_usd":"0.17"},
+    {"id":"output8192_vcl","methods":["vcl"],"instances":["academic_31_0_en"],"overrides":{"max_output_tokens":8192},"spend_usd":"0.10"},
+    {"id":"output16384_vcl","methods":["vcl"],"instances":["academic_31_0_en"],"overrides":{"max_output_tokens":16384},"spend_usd":"0.10"},
+    {"id":"memory2048","methods":["memagent"],"instances":["academic_31_0_en","medical_fmed-12-1607970_table_5_en","academic_PMD_1_en"],"overrides":{"memory_size":2048},"spend_usd":"0.15"},
+    {"id":"memory4096","methods":["memagent"],"instances":["academic_31_0_en","medical_fmed-12-1607970_table_5_en","academic_PMD_1_en"],"overrides":{"memory_size":4096},"spend_usd":"0.15"},
+    {"id":"rlm_iter16","methods":["rlm"],"instances":["academic_21_0_en","academic_OpenBookQA_1_en"],"overrides":{"rlm_max_iterations":16},"spend_usd":"0.15"},
+    {"id":"rlm_iter20","methods":["rlm"],"instances":["academic_21_0_en","academic_OpenBookQA_1_en"],"overrides":{"rlm_max_iterations":20},"spend_usd":"0.18"},
+    {"id":"rlm_input400k","methods":["rlm"],"instances":["academic_PMD_1_en"],"overrides":{"max_total_input_tokens":400000},"spend_usd":"0.16"}
+  ]
+}
