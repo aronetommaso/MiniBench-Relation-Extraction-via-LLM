@@ -1,4 +1,5 @@
 from copy import deepcopy
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ import resource_study as study
 from embeddings import EmbeddingError, EmbeddingSettings, Embeddings
 from evaluation.common import digest_bytes
 from experiments import planning
+from experiments.accounting import CampaignStop, Ledger, pricing_table
 from experiments.planning import build_plan
 from experiments.runner import authorize
 
@@ -47,18 +49,40 @@ def test_screening_uses_real_pilot_plans_and_preserves_approval(monkeypatch):
 
 
 def test_combined_keeps_homogeneous_output_and_update_budget():
-    args = SimpleNamespace(split="pilot", experiment_id="relaxed_resource_limits_pilot_fixture", output_tokens=8192,
-                           embedding_attempts=64, embedding_tokens=100_000, memory_size=2048, rlm_iterations=16,
-                           rlm_input_tokens=400_000, max_cost_usd="1", max_generation_attempts=800,
+    args = SimpleNamespace(split="pilot", experiment_id="relaxed_resource_limits_pilot_fixture", output_tokens=16384,
+                           embedding_attempts=64, embedding_tokens=150_000, memory_size=4096, rlm_iterations=20,
+                           rlm_input_tokens=400_000, max_cost_usd="2.00", max_generation_attempts=837,
+                           memory_update_output_tokens=16384, rlm_total_generation_calls=40,
                            max_embedding_attempts=1408, deadline=14400)
     config = study.combined_config(args)
-    plan, _ = build_plan(config, benchmark.DATA)
-    assert len(plan["planned_runs"]) == 66
-    assert {r["effective_configuration"]["max_output_tokens"] for r in plan["planned_runs"]} == {8192}
-    assert {r["effective_configuration"]["max_memory_output_tokens"] for r in plan["planned_runs"]
-            if r["configuration_id"] == "memagent"} == {4096}
-    assert {r["effective_configuration"]["rlm"]["max_subcall_output_tokens"] for r in plan["planned_runs"]
-            if r["configuration_id"] == "rlm"} == {8192}
+    pricing = study.strict_json((study.ROOT / study.spec()["pricing"]).read_bytes())
+    plan, _ = build_plan(config, benchmark.DATA, pricing=pricing)
+    rows = plan["planned_runs"]
+    assert len([r for r in rows if r["dataset"] == "docred"]) == 30
+    assert len([r for r in rows if r["dataset"] == "aoe"]) == 36
+    assert plan["configuration"]["embedding_cache_policy"] == "cold_per_attempt"
+    assert {r["effective_configuration"]["max_output_tokens"] for r in rows} == {16384}
+    assert {r["effective_configuration"]["max_input_tokens"] for r in rows} == {120000}
+    mem = next(r["effective_configuration"] for r in rows if r["configuration_id"] == "memagent")
+    assert (mem["memory_size"], mem["max_memory_output_tokens"], mem["chunk_size"], mem["max_rounds"]) == (4096, 16384, 5000, 32)
+    rlm = next(r["effective_configuration"] for r in rows if r["configuration_id"] == "rlm")
+    assert (rlm["max_rounds"], rlm["max_total_input_tokens"], rlm["rlm"]["max_iterations"],
+            rlm["rlm"]["max_subcalls"], rlm["rlm"]["max_subcall_output_tokens"]) == (40, 400000, 20, 20, 16384)
+    assert rlm["rlm"]["timeout"] == 600 and rlm["rlm"]["sub_model"] == "gpt-6-luna"
+    vector = next(r["effective_configuration"] for r in rows if r["configuration_id"] == "deepread_vector")
+    assert (vector["retrieval_top_k"], vector["max_rounds"]) == (2, 10)
+    assert vector["embeddings"] == {"batch_size": 32, "max_api_attempts": 64, "max_input_tokens": 150000,
+                                    "model": "text-embedding-3-small"}
+
+    ledger = Ledger(plan["resource_limits"], pricing_table(pricing, live=True))
+    payload = {"model": "gpt-6-luna", "max_output_tokens": 16384}
+    assert ledger.reserve("generation", "openai", payload) == ("0.274788", 1_050_000, 16_384)
+    assert ledger.reserve("embedding", "openai", {"model": "text-embedding-3-small"}, 150_000)[0] == "0.003"
+    ledger.reconciled = Decimal("1.466")
+    assert ledger.reserve("generation", "openai", payload)[0] == "0.274788"
+    ledger.reconciled = Decimal("1.725213")
+    with pytest.raises(CampaignStop, match="required reservation"):
+        ledger.reserve("generation", "openai", payload)
 
 
 def test_embedding_budget_changes_preserve_hard_paragraph_limit():
@@ -170,6 +194,23 @@ def test_paired_statistics_expose_denominators_and_protect_fixed_options():
     bad[0]["effective_configuration"]["retrieval_top_k"] = 3
     with pytest.raises(ValueError, match="incompatible"):
         comparison.pairing(left, bad)
+    with pytest.raises(ValueError, match="complete terminal matrices"):
+        comparison.pairing(left, right[:1], combined=True)
+
+
+def test_combined_pairing_allows_new_resource_limits_but_preserves_fixed_options():
+    ref_memory = {"memory_size": 1024, "max_memory_output_tokens": 4096, "chunk_size": 5000, "max_rounds": 32}
+    new_memory = ref_memory | {"memory_size": 4096, "max_memory_output_tokens": 16384}
+    ref_rlm = {"max_rounds": 30, "max_total_input_tokens": 250000,
+               "rlm": {"max_iterations": 10, "max_subcall_output_tokens": 4096, "max_subcalls": 20}}
+    new_rlm = {"max_rounds": 40, "max_total_input_tokens": 400000,
+               "rlm": {"max_iterations": 20, "max_subcall_output_tokens": 16384, "max_subcalls": 20}}
+    for reference, relaxed in [(ref_memory, new_memory), (ref_rlm, new_rlm)]:
+        assert comparison.fixed_configuration(reference) != comparison.fixed_configuration(relaxed)
+        assert comparison.fixed_configuration(reference, True) == comparison.fixed_configuration(relaxed, True)
+    assert comparison.fixed_configuration(ref_memory, True) != comparison.fixed_configuration(new_memory | {"chunk_size": 3000}, True)
+    new_rlm["rlm"]["max_subcalls"] = 25
+    assert comparison.fixed_configuration(ref_rlm, True) != comparison.fixed_configuration(new_rlm, True)
 
 
 def test_offline_comparison_links_named_regimes(tmp_path):
@@ -181,6 +222,13 @@ def test_offline_comparison_links_named_regimes(tmp_path):
                "experiment_ids": ["archive", "relaxed"],
                "groups": [{"dataset": "aoe", "method": "memagent", "baseline": a, "relaxed": a,
                            "paired": {"n": 1, "f1_delta": 0.0}}]}
-    html = comparison.html_report(summary, tmp_path / "comparison", [(comparison.BASELINE, tmp_path / "base report.html")])
+    a["generation"]["usage"] = {"reasoning_tokens": {"known_subtotal": 123, "complete": False}}
+    pair = {"key": ["aoe", "pilot", "example", "memagent", 1],
+            "baseline": {"run_id": "original", "valid": True, "failure": None, "counts": {"f1": .62}, "latency_seconds": 1.5},
+            "relaxed": {"run_id": "changed", "valid": True, "failure": None, "counts": {"f1": .62}, "latency_seconds": 2.5}}
+    html = comparison.html_report(summary, tmp_path / "comparison",
+                                  [(comparison.BASELINE, tmp_path / "base report.html"),
+                                   (comparison.RELAXED, tmp_path / "relaxed report.html")], [pair], combined=True)
     assert b"resource_constrained_baseline" in html and b"relaxed_resource_limits" in html
     assert b"../base%20report.html" in html and b"memory_limit_exceeded (1)" in html
+    assert b"123*" in html and b"run=changed&amp;tab=traces" in html and b"changes several limits jointly" in html

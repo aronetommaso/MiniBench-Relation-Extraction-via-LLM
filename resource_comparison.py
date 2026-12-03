@@ -5,7 +5,7 @@ from decimal import Decimal
 from html import escape
 from pathlib import Path
 from statistics import mean, median
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 import os
 
 import benchmark
@@ -13,7 +13,7 @@ import evaluate
 from analysis.loader import unique
 from analysis.storage import Inputs
 from evaluation.aoe import DETERMINISTIC
-from evaluation.common import canonical, digest_bytes, metrics, strict_json
+from evaluation.common import canonical, digest_bytes, fingerprint, metrics, strict_json
 from experiments.accounting import Ledger, pricing_table
 from experiments.runner import campaign_deadline, load_frozen, projections, restore
 
@@ -35,7 +35,9 @@ def register(sub):
         parser.add_argument(f"--{arg}", type=Path, required=True)
     parser.add_argument("--baseline-report", type=Path)
     parser.add_argument("--relaxed-report", type=Path)
-    parser.add_argument("--embedding-control", action="store_true", help="Use a study campaign as the 64-request/100k control.")
+    design = parser.add_mutually_exclusive_group()
+    design.add_argument("--embedding-control", action="store_true", help="Use a study campaign as the 64-request/100k control.")
+    design.add_argument("--combined", action="store_true", help="Compare the complete matrix for the combined resource study.")
     parser.set_defaults(handler=compare)
 
 
@@ -131,12 +133,14 @@ def aggregate(rows, dataset):
     return result
 
 
-def pairing(baseline, relaxed):
+def pairing(baseline, relaxed, *, combined=False):
     match = ("dataset", "split", "instance_id", "configuration_id", "repetition")
     left = unique(baseline, lambda row: tuple(row[k] for k in match))
     right = unique(relaxed, lambda row: tuple(row[k] for k in match))
     if not right.keys() <= left.keys():
         raise ValueError("some relaxed runs lack an identical baseline instance and method")
+    if combined and (left.keys() != right.keys() or any(row["state"] not in TERMINAL for row in [*baseline, *relaxed])):
+        raise ValueError("the combined comparison requires both complete terminal matrices")
     fields = ("provider", "model", "sub_model", "embedding_model", "method_revision", "prompt_version")
     groups = defaultdict(list)
     pairs = []
@@ -144,7 +148,7 @@ def pairing(baseline, relaxed):
         a, b = left[key], right[key]
         if (any(a[k] != b[k] for k in fields) or a["configuration_hash"] == b["configuration_hash"]
                 or a["experiment_id"] == b["experiment_id"] or
-                fixed_configuration(a["effective_configuration"]) != fixed_configuration(b["effective_configuration"])):
+                fixed_configuration(a["effective_configuration"], combined) != fixed_configuration(b["effective_configuration"], combined)):
             raise ValueError(f"incompatible or identical paired conditions: {key}")
         pairs.append({"key": list(key), "baseline": a, "relaxed": b})
         groups[(key[0], key[1], key[3])].append((a, b))
@@ -169,54 +173,98 @@ def delta(left, right):
     return right - left if left is not None and right is not None else None
 
 
-def fixed_configuration(effective):
+def fixed_configuration(effective, combined=False):
     fixed = {key: value for key, value in effective.items() if key not in {"max_output_tokens", "memory_size"}}
+    if combined and "memory_size" in effective:
+        fixed.pop("max_memory_output_tokens", None)
     if fixed.get("embeddings"):
         fixed["embeddings"] = {key: value for key, value in fixed["embeddings"].items()
                                if key not in {"max_input_tokens", "max_api_attempts"}}
     if "rlm" in fixed:
         fixed.pop("max_total_input_tokens", None)
+        if combined:
+            fixed.pop("max_rounds", None)
         fixed["rlm"] = {key: value for key, value in fixed["rlm"].items()
                         if key not in {"max_iterations", "max_subcall_output_tokens"}}
     return fixed
 
 
-def html_report(summary, output, reports):
-    def format_number(value):
-        return "—" if value is None else f"{value:.3f}"
+def format_number(value):
+    return "—" if value is None else f"{value:.3f}"
+
+
+def usage_count(resources, field):
+    usage = (resources or {}).get("usage", {}).get(field)
+    if not usage:
+        return "—"
+    return f"{usage['known_subtotal']:,}" + ("" if usage["complete"] else "*")
+
+
+def table(headings, rows):
+    head = "".join(f"<th scope='col'>{escape(label)}</th>" for label in headings)
+    body = "".join("<tr>" + "".join(f"<td>{value}</td>" for value in row) + "</tr>" for row in rows)
+    return f"<section><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></section>"
+
+
+def html_report(summary, output, reports, pairs=(), *, combined=False):
+    def report_url(path):
+        return quote(Path(os.path.relpath(path.resolve(), output.resolve())).as_posix()) if path else None
 
     links = []
     for label, path in reports:
         if path:
-            href = quote(Path(os.path.relpath(path.resolve(), output.resolve())).as_posix())
+            href = report_url(path)
             links.append(f'<a href="{href}">{escape(label)} experiment report</a>')
     records = []
     for group in summary["groups"]:
         for key in ("baseline", "relaxed"):
             item = group[key]
-            failures = ", ".join(f"{name} ({rec['count']})" for name, rec in item["failures"].items()) or "—"
+            failures = ", ".join(f"{name} ({rec['count']}, {rec.get('rate', 0):.0%})" if "rate" in rec else
+                                 f"{name} ({rec['count']})" for name, rec in item["failures"].items()) or "—"
             kinds = [item["generation"], item["embedding"]]
+            generation, embedding = kinds
             cost, held = (sum(Decimal(kind[field]) for kind in kinds) for field in ("estimated_cost_usd", "retained_reservations_usd"))
             paired = group["paired"]
             values = [group["dataset"], group["method"], summary["regimes"][key], f"{item['valid']}/{item['planned']}",
                       f"{format_number(item['end_to_end']['f1'])} ({item['end_to_end']['n']})",
                       f"{format_number(item['conditional']['f1'])} ({item['conditional']['n']})",
-                      f"{format_number(paired['f1_delta'])} ({paired['n']})", f"{cost:.4f}", f"{held:.4f}",
+                      f"{format_number(paired['f1_delta'])} ({paired['n']})",
+                      str(generation.get("observed_attempts", 0)), str(embedding.get("observed_attempts", 0)),
+                      *(usage_count(generation, field) for field in ("input_tokens", "output_tokens", "reasoning_tokens")),
+                      usage_count(embedding, "input_tokens"), f"{cost:.4f}", f"{held:.4f}",
                       format_number(item["latency"]["median_seconds"]), failures]
-            records.append("<tr>" + "".join(f"<td>{escape(v)}</td>" for v in values) + "</tr>")
+            records.append(list(map(escape, values)))
+    per_instance = []
+    for pair in pairs:
+        dataset, split, instance_id, method, _ = pair["key"]
+        row = list(map(escape, (dataset, instance_id, method)))
+        for field, (_, path) in zip(("baseline", "relaxed"), reports, strict=True):
+            run = pair[field]
+            observed = run["failure"] or ("valid" if run["valid"] else run["state"])
+            f1 = (run["counts"] or {}).get("f1")
+            row.extend((escape(observed), format_number(f1), format_number(run["latency_seconds"])))
+            href = report_url(path)
+            state = urlencode({"view": "query-explorer", "instance": fingerprint([dataset, split, instance_id]),
+                               "run": run["run_id"], "tab": "traces"})
+            row.append(f'<a href="{href}#{state.replace("&", "&amp;")}">Trace</a>' if href else "—")
+        per_instance.append(row)
+    detail = ("<h2>Paired instances</h2>" + table(
+        ("Dataset", "Instance", "Method", "Baseline status", "Baseline F1", "Baseline seconds", "Baseline trace",
+         "Relaxed status", "Relaxed F1", "Relaxed seconds", "Relaxed trace"), per_instance)) if per_instance else ""
+    design = ("Post-hoc combined resource sensitivity study. The contrast changes several limits jointly."
+              if combined else "Post-hoc resource sensitivity comparison.")
     return ("<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
             "<title>MiniBench resource sensitivity</title><style>body{font:16px system-ui;margin:clamp(16px,4vw,48px);"
             "color:#182534;background:#f4f7fb}section{overflow:auto}table{border-collapse:collapse;background:white;width:100%}"
             "td,th{padding:.75rem;text-align:left;border-bottom:1px solid #d5deeb}th{background:#162b43;color:white}a{color:#174a88}"
-            "</style><h1>MiniBench resource sensitivity</h1><p>Post-hoc comparison. F1 uses the original deterministic protocol. "
-            "The paired difference is relaxed minus reference on jointly valid instances.</p><p>"
+            "</style><h1>MiniBench resource sensitivity</h1><p>" + design + " F1 uses the original deterministic protocol. "
+            "The paired difference is relaxed minus reference on jointly valid instances. An asterisk marks incomplete usage.</p><p>"
             + escape(" → ".join(summary["experiment_ids"])) + "</p><p>"
             + " · ".join([*links, '<a href="summary.json">Summary with usage totals</a>', '<a href="pairs.jsonl">Per-instance pairs</a>'])
-            + "</p><section><table><thead><tr>"
-            + "".join(f"<th scope='col'>{label}</th>" for label in ("Dataset", "Method", "Regime", "Completed",
-                      "End-to-end F1 (n)", "Conditional F1 (n)", "Paired ΔF1 (n)", "Estimated USD",
-                      "Reserved USD", "Median seconds", "Terminal failures"))
-            + "</tr></thead><tbody>" + "".join(records) + "</tbody></table></section></html>").encode("utf-8")
+            + "</p>" + table(("Dataset", "Method", "Regime", "Completed", "End-to-end F1 (n)", "Conditional F1 (n)",
+                              "Paired ΔF1 (n)", "Generation attempts", "Embedding attempts", "Generation input tokens",
+                              "Output tokens", "Reasoning tokens", "Embedding input tokens", "Estimated USD",
+                              "Reserved USD", "Median seconds", "Terminal failures"), records) + detail + "</html>").encode("utf-8")
 
 
 def compare(args):
@@ -240,11 +288,13 @@ def compare(args):
     relaxed = list(observations(args.relaxed, args.relaxed_evaluation))
     if any(row["regime"] != "ablation" for row in relaxed):
         raise ValueError("the relaxed comparison requires a dedicated ablation campaign")
-    groups, pairs = pairing(baseline, relaxed)
-    summary = {"schema_version": "resource-comparison-v1", "design": "post_hoc_resource_sensitivity",
+    groups, pairs = pairing(baseline, relaxed, combined=args.combined)
+    design = "post_hoc_combined_resource_sensitivity" if args.combined else "post_hoc_resource_sensitivity"
+    summary = {"schema_version": "resource-comparison-v1", "design": design,
                "regimes": {"baseline": label, "relaxed": RELAXED},
                "experiment_ids": [baseline_manifest["experiment_id"], relaxed_manifest["experiment_id"]],
                "groups": groups}
     evaluate.publish(output, {"summary.json": canonical(summary) + b"\n",
                               "pairs.jsonl": b"".join(canonical(row) + b"\n" for row in pairs),
-                              "report.html": html_report(summary, output, ((label, args.baseline_report), (RELAXED, args.relaxed_report)))})
+                              "report.html": html_report(summary, output, ((label, args.baseline_report), (RELAXED, args.relaxed_report)),
+                                                         pairs, combined=args.combined)})

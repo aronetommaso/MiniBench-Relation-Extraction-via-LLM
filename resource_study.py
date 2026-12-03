@@ -108,10 +108,10 @@ def combined_config(args):
             options.update(max_embedding_api_attempts=args.embedding_attempts,
                            max_embedding_input_tokens=args.embedding_tokens)
         elif name == "memagent":
-            options.update(memory_size=args.memory_size, max_memory_output_tokens=4096)
+            options.update(memory_size=args.memory_size, max_memory_output_tokens=args.memory_update_output_tokens)
         elif name == "rlm":
             options.update(rlm_max_subcall_output_tokens=args.output_tokens, rlm_max_iterations=args.rlm_iterations,
-                           max_total_input_tokens=args.rlm_input_tokens)
+                           max_rounds=args.rlm_total_generation_calls, max_total_input_tokens=args.rlm_input_tokens)
         methods.append(method | options)
     if not args.experiment_id.startswith("relaxed_resource_limits_"):
         raise ValueError("use a distinct experiment ID starting with relaxed_resource_limits_")
@@ -346,6 +346,8 @@ def main(argv=None):
                          "embedding-tokens": TOKEN_LIMITS, "memory-size": (1024, 2048, 4096),
                          "rlm-iterations": (10, 16, 20), "rlm-input-tokens": (250000, 400000)}.items():
         combined.add_argument(f"--{name}", type=int, choices=values, required=True)
+    combined.add_argument("--memory-update-output-tokens", type=int, choices=(4096, 8192, 16384), default=4096)
+    combined.add_argument("--rlm-total-generation-calls", type=int, choices=(30, 40), default=30)
     for name in ("max-generation-attempts", "max-embedding-attempts", "deadline"):
         combined.add_argument(f"--{name}", type=int, required=True)
     combined.add_argument("--max-cost-usd", required=True)
