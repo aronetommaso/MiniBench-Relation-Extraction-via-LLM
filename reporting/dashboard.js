@@ -16,12 +16,14 @@ function build() {
     for (const message of meta.partial_notices) main.append(el("div",{class:"warning",role:"status"},message));
     if (meta.summary_only) main.append(el("div",{class:"warning"},"Source documents, instance text, predictions and execution payloads are omitted from this summary export."));
     const handler = {
-        overview: showOverview, leaderboard: showLeaderboard, "aoe-analysis": s=>showDataAnalysis(s,"aoe"),
+        overview: showOverview, leaderboard: showLeaderboard, "aoe-judge": showJudge, "aoe-analysis": s=>showDataAnalysis(s,"aoe"),
         "docred-analysis": s=>showDataAnalysis(s,"docred"), dataset: showDataset, efficiency: showEfficiency,
         "statistical-analysis": showStatistics, "error-explorer": showErrors, "query-explorer": showQuery,
         "trace-explorer": showTrace, payload: showPayload, "resource-ledger": showLedger,
         reproducibility: showReproducibility, "metric-glossary": showGlossary
     }[view] || showOverview;
+    if (meta.aoe_judge && view === "overview") main.append(el("div",{class:"warning",role:"status"},
+        "Extended-resource test results ? Primary: deterministic evaluation ? ",link("Explore Luna judgments","aoe-judge",{},false)));
     main.append(handler(state));
     document.getElementById("app").replaceChildren(el("div",{class:"layout"},sidebar,el("div",{class:"work"},top,main)));
     if (["cell", "relation", "error"].some(key => state[key]) && view === "query-explorer" && state.tab === "comparison") {

@@ -21,7 +21,7 @@ function frontiers(selected,state,field) {
         return panel("Pareto frontier · "+scope,points.length>1?div(scatter(points.map(r=>({x:r.cost,y:r.quality,
             label:methodName(r.row.configuration_id)+(r.frontier?" (frontier)":" (dominated)"),color:color(r.row.configuration_id),
             href:href("query-explorer",{dataset:r.row.dataset,configuration_id:r.row.configuration_id,model:r.row.model})})),
-            "Mean resource","Quality"),table([
+            "Mean resource","Quality"),p("Quality and resource means use the same common instances with both values.","label"),table([
             ["Method",r=>metricLink(r.row,methodName(r.row.configuration_id))],["Mean resource",r=>number(r.cost,5),r=>r.cost],
             ["Quality",r=>number(r.quality),r=>r.quality],["Matched instances",r=>r.n],
             ["Pareto status",r=>r.frontier?badge("Frontier","correct"):badge("Dominated")]],points)):
@@ -42,7 +42,7 @@ function showEfficiency(state) {
             const i=q*(values.length-1),lo=Math.floor(i),hi=Math.ceil(i);
             return values[lo]+(values[hi]-values[lo])*(i-lo);
         };
-        return {first:ls[0],n:values.length,planned:ls.length,low:point(.25),median:point(.5),high:point(.75)};
+        return {first:ls[0],n:values.length,planned:ls.length,low:point(.25),median:point(.5),high:point(.75),p90:point(.9)};
     });
     return stack(pageTitle("Efficiency","Quality and resource use on identified observation cohorts."),filterBar(state),
         panel("Quality and resources",selector("Resource",fields,field[0],v=>update(state,"resource",v)),
@@ -51,7 +51,9 @@ function showEfficiency(state) {
         ...frontiers(selected,state,field[0]),panel("Resource distributions",table([
             ["Condition",r=>scopeName(r.first)],["Method",r=>metricLink(r.first,methodName(r.first.configuration_id))],
             ["Recorded / planned",r=>asCount(r.n,r.planned),r=>r.n],["Q1",r=>number(r.low,5),r=>r.low],
-            ["Median",r=>number(r.median,5),r=>r.median],["Q3",r=>number(r.high,5),r=>r.high]],distributions)),
+            ["Median",r=>number(r.median,5),r=>r.median],["Q3",r=>number(r.high,5),r=>r.high],
+            ["P90",r=>number(r.p90,5),r=>r.p90]],distributions)),
+        meta.aoe_judge?judgeLedger():null,
         panel("Resource observations",table([
             ["Instance",r=>tableLink(r,instanceIndex.get(r.instance_key).instance_id,"usage")],["Method",r=>methodName(r.configuration_id)],
             ["Generation calls",r=>r.resources?.generation.logical_calls],["Embedding calls",r=>r.resources?.embedding.logical_calls],

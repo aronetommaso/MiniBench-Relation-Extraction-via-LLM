@@ -25,7 +25,13 @@ if (validId(run) && /^a[0-9]{4,}$/.test(attempt || "")) {
     links.append(element("a","Back to trace",{href:"../traces/"+run+"-"+attempt+".html#"+target}));
 }
 if(validId(instance)){
-    const target = new URLSearchParams({view:"query-explorer",instance,tab:"sources"});
+    const target = new URLSearchParams({view:"query-explorer",instance,tab:content.kind==="judge"?"judge":"sources"});
+    if (content.kind==="judge") {
+        const judgeRun=parameters.get("judge_run"), protocol=parameters.get("judge_protocol");
+        if(validId(judgeRun))target.set("run",judgeRun);
+        if(protocol)target.set("protocol",protocol);
+        target.set("judge_request",content.sha256);
+    }
     links.append(element("a","Back to instance",{href:"../instances/"+instance+".html#"+target}));
 }
 const search = element("input","",{type:"search","aria-label":"Search this payload",placeholder:"Search this payload"});
@@ -47,7 +53,7 @@ function draw(){
 }
 search.addEventListener("input",draw);
 const panel = element("section","",{class:"panel"});
-panel.append(element("p","SHA-256 · "+content.sha256,{class:"label"}), element("p","Recorded data is rendered as text. Recognizable credentials are redacted in the report view.",{class:"label"}),search,result,body);
-main.append(links,element("h1",content.kind==="source"?"Original source":"Recorded payload",{class:"title"}),panel);
+panel.append(element("p",(content.kind==="judge"?"Request identity · ":"SHA-256 · ")+content.sha256,{class:"label"}), element("p","Recorded data is rendered as text. Recognizable credentials are redacted in the report view.",{class:"label"}),search,result,body);
+main.append(links,element("h1",content.kind==="judge"?"Judge receipt":content.kind==="source"?"Original source":"Recorded payload",{class:"title"}),panel);
 document.getElementById("app").replaceChildren(banner,main);
 draw();

@@ -249,6 +249,14 @@ def _prepare_vector_index(index, config):
     except OSError as error:
         raise EmbeddingError("embedding_cache_error", str(error)) from error
 
+    bind_vector_search(index, config)
+
+
+def bind_vector_search(index, config):
+    """Attach query transport to an index whose document vectors are already prepared."""
+    modules = load_upstream()
+    embeddings = config.embeddings
+
     def query_embeddings(*, inputs, **_):
         try:
             return embeddings.embed(inputs, phase="query")
@@ -275,7 +283,7 @@ def _prepare_vector_index(index, config):
         index.bm25_search = hybrid_bm25
 
 
-def extract(task, documents, llm):
+def extract(task, documents, llm, *, max_elementary_actions=None):
     """Execute the original agent loop and return the provider's final or partial text."""
     observer = llm.observer
     indexed_at = perf_counter()
@@ -340,6 +348,7 @@ def extract(task, documents, llm):
 
     logger = Logger()
     original_prompt = load_upstream()["prompt.system"].build_system_prompt
+    actions_dispatched = 0
 
     def build_system_prompt(doc_index, tool_names, enable_reasoning):
         structure = original_prompt(doc_index, tool_names, enable_reasoning=enable_reasoning)
@@ -350,6 +359,7 @@ def extract(task, documents, llm):
         )
 
     def transport(*, payload, **_):
+        nonlocal actions_dispatched
         tools = payload["tools"]
         if {tool["function"]["name"] for tool in tools} != allowed_tools:
             raise _AgentStop("unexpected_tool", {"message": "DeepRead advertised an unexpected tool schema."})
@@ -367,7 +377,12 @@ def extract(task, documents, llm):
         call = llm.calls[-1]
         if response is None:
             raise _AgentStop(call["status"], call["error"])
-        _validate_tool_calls(response["choices"][0]["message"].get("tool_calls") or [], allowed_tools)
+        calls = response["choices"][0]["message"].get("tool_calls") or []
+        _validate_tool_calls(calls, allowed_tools)
+        if max_elementary_actions is not None and actions_dispatched + len(calls) > max_elementary_actions:
+            logger.log("block_rejected", planned=len(calls), remaining=max_elementary_actions - actions_dispatched)
+            raise _AgentStop("action_budget", {"message": "Tool block exceeds the remaining elementary action budget."})
+        actions_dispatched += len(calls)
         return response
 
     run = _with_globals(

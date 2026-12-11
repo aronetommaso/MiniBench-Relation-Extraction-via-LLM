@@ -1,0 +1,53 @@
+{
+  "schema": "aoe-study-v1",
+  "dataset_root": "data",
+  "evaluation_config": "configs/evaluation_v1.json",
+  "workspace": "results/aoe_evaluation_validity_luna56_v1",
+  "seed": 42,
+  "archives": [
+    {
+      "regime": "resource_constrained_baseline",
+      "split": "pilot",
+      "experiment": "results/pilot_openai_luna_v2",
+      "evaluation": "results/pilot_openai_luna_v2/evaluations/minibench_openai_luna_v2/a0001",
+      "report": null
+    },
+    {
+      "regime": "relaxed_resource_limits",
+      "split": "pilot",
+      "experiment": "results/relaxed_resource_limits_combined_pilot_v1",
+      "evaluation": "results/relaxed_resource_limits_combined_pilot_v1/evaluations/study-v1",
+      "report": "results/relaxed_resource_limits_combined_pilot_v1/reports/study-v1/report.html"
+    },
+    {
+      "regime": "resource_constrained_baseline",
+      "split": "test",
+      "experiment": "results/benchmark_openai_luna_v2",
+      "evaluation": "results/benchmark_openai_luna_v2/evaluations/minibench_openai_luna_v2/a0001",
+      "report": "results/benchmark_openai_luna_v2/reports/minibench_openai_luna_v2/a0001/report.html"
+    },
+    {
+      "regime": "relaxed_resource_limits",
+      "split": "test",
+      "experiment": "results/relaxed_resource_limits_combined_test_v1",
+      "evaluation": "results/relaxed_resource_limits_combined_test_v1/evaluations/partial-pause-325-v1",
+      "report": "results/relaxed_resource_limits_combined_test_v1/reports/study-v1-complete/report.html"
+    }
+  ],
+  "judge": {
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "none",
+    "max_input_tokens": 4096,
+    "max_output_tokens": 512,
+    "timeout_seconds": 60,
+    "pricing": {
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.6-luna",
+      "verified_on": "2026-12-06",
+      "input_per_million": "0.20",
+      "input_ceiling_per_million": "0.50",
+      "output_per_million": "1.20",
+      "count_max_usd": "0",
+      "count_terms_source": "https://help.openai.com/en/articles/4936856-understanding-and-counting-tokens"
+    }
+  }
+}

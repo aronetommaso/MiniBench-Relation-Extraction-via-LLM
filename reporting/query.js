@@ -63,12 +63,14 @@ function showQuery(state) {
     if(!detail) return instanceList(state);
     const item=detail.instance,key=item.key;
     const {protocol,cases}=caseRows(detail,state);
-    const tab=state.tab||"comparison";
-    const tabs=["Overview","Sources","Gold","Predictions","Comparison","Evaluation","Errors","Usage","Traces"];
+    const sem=detail.judge_cases && [judgeNormalized,judgeCell,judgeFull].includes(state.protocol);
+    const tab=state.tab||(sem?"judge":"comparison");
+    const tabs=["Overview","Sources","Gold","Predictions","Comparison",
+        ...(detail.judge_cases?["Judge"]:[]),"Evaluation","Errors","Usage","Traces"];
     const list=unique((data.navigation||scoped(rows,state).map(r=>r.instance_key)));
     const index=list.indexOf(key), prev=index>0?list[index-1]:null, next=index>=0&&index+1<list.length?list[index+1]:null;
-    const params={instance:key,protocol:item.dataset==="aoe"?protocol:null,model:state.model,provider:state.provider,
-        repetition:state.repetition,run:state.run};
+    const params={instance:key,protocol:item.dataset==="aoe"?(sem?state.protocol:protocol):null,model:state.model,
+        provider:state.provider,repetition:state.repetition,run:state.run,attempt:state.attempt};
     const selected=cases.find(c=>c.run.run_id===state.run)||cases[0];
     const navigation=el("div",{class:"crumb"},link("Overview","overview"),"›",link(datasetName(item.dataset),"query-explorer",{dataset:item.dataset}),
         "›",item.instance_id,el("span",{class:"spacer"}),prev?link("Previous","query-explorer",{...params,instance:prev,run:null,tab}):null,
@@ -82,7 +84,8 @@ function showQuery(state) {
         comparison:()=>comparisonView(item,cases,detail,state),evaluation:()=>panel("Evaluator records",
             cases.map(c=>paper(methodName(c.run.configuration_id),c.score||"Evaluation unavailable"))),
         errors:()=>errorView(item,cases,detail,state),usage:()=>usageView(item,cases,state),
-        traces:()=>panel("Attempts and execution traces",cases.map(c=>attemptList(item,c,state)))
+        traces:()=>panel("Attempts and execution traces",cases.map(c=>attemptList(item,c,state))),
+        judge:()=>judgeCaseView(item,detail,selected,state.protocol,state)
     };
     return stack(navigation,pageTitle(item.instance_id,(tasks[item.task]||item.task)+" · "+item.split),
         panel(null,p(item.gold.query||item.gold.title),p(integer(item.document_count)+" source documents · "+integer(item.estimated_tokens)+" estimated tokens · "+
@@ -149,7 +152,7 @@ function attemptSelector(item,c,a,state) {
 
 function attemptList(item,c,state) {
     return div(el("h3",{},methodName(c.run.configuration_id)),status(c.observation.execution_state),...c.attempts.map(a=>p(
-        attemptLink(item,a,a.attempt_id+(a.number===1?" · primary":" · diagnostic")+" · "+a.event_count+" events"))));
+        attemptLink(item,a,a.attempt_id+(a.number===1?" · primary":" · diagnostic")+" · "+a.event_count+" events",{return_tab:"traces"}))));
 }
 
 function usageView(item,cases,state) {

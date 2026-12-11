@@ -53,7 +53,7 @@ def asset_hash(text):
 
 class Pages:
     def __init__(self, *, payload_only=False):
-        names = ("payload.js",) if payload_only else ("ui.js", "views.js", "resources.js", "query.js", "traces.js", "dashboard.js")
+        names = ("payload.js",) if payload_only else ("ui.js", "views.js", "resources.js", "query.js", "traces.js", "judge.js", "dashboard.js")
         script = "\n".join((ROOT / name).read_text(encoding="utf-8") for name in names)
         style = (ROOT / "dashboard.css").read_text(encoding="utf-8")
         if "</script" in script.lower() or "</style" in style.lower():
@@ -94,7 +94,7 @@ def validate(analysis):
     return meta
 
 
-def render(analysis, output, kind, summary_only, overrides):
+def render(analysis, output, kind, summary_only, overrides, *, judge_report=None):
     analysis = analysis.resolve()
     output = output.resolve()
     meta = validate(analysis)
@@ -102,7 +102,10 @@ def render(analysis, output, kind, summary_only, overrides):
     if not overrides.keys() <= roots.keys():
         raise ValueError("unknown input root override")
     roots.update(overrides)
-    check_output(output, {"analysis": analysis, **roots})
+    protected = {"analysis": analysis, **roots}
+    if judge_report is not None:
+        protected["AOE judge report"] = judge_report.resolve()
+    check_output(output, protected)
 
     def read(name, lines=False):
         if name not in meta["derived_artifacts"]:
@@ -133,17 +136,43 @@ def render(analysis, output, kind, summary_only, overrides):
               "collections": read("case_collections.json"), "ledger": read("resources.json"),
               "errors": read("errors.jsonl", True)}
 
-    def instance(key):
+    def original_instance(key):
         data = read(f"instances/{key}.json")
         if data["instance"]["key"] != key:
             raise ValueError("invalid instance page identity")
         return data
+
+    native_runs = {row["run_id"]: row for row in observation}
+    judge_payloads = {}
+    judge_queries = {}
+    if judge_report is not None:
+        from .aoe_judge import join, request_ids
+        judge = join(judge_report.resolve(), meta, observation, original_instance)
+        header["aoe_judge"] = judge["info"]
+        common["judge_issues"] = judge["issues"]
+        common["observations"] = [*observation, *judge["observations"]]
+        judge_queries = judge["per_query"]
+        judge_payloads = judge["receipts"]
+        if judge_payloads.keys() & catalog.keys():
+            raise ValueError("AOE judge requests collide with native payload identifiers")
+
+    def instance(key):
+        value = original_instance(key)
+        if key in judge_queries:
+            value["judge_cases"] = judge_queries[key]
+            value["judge_receipts"] = {request: judge_payloads[request]["state"]
+                                       for case in judge_queries[key] for score in case["scores"].values()
+                                       for request in request_ids(score) if request in judge_payloads}
+        return value
 
     def trace(run, attempt):
         data = read(f"traces/{run}-{attempt}.json")
         if (data["run_id"], data["attempt_id"]) != (run, attempt):
             raise ValueError("invalid trace page identity")
         return data
+
+    def judge_content(key, value):
+        return {"sha256": key, "kind": "judge", "value": value}
 
     def blocks():
         if summary_only:
@@ -154,6 +183,8 @@ def render(analysis, output, kind, summary_only, overrides):
             yield f"trace-{run}-{attempt}", trace(run, attempt)
         for sha, ref in sorted(catalog.items()):
             yield f"content-{sha}", content(sha, ref)
+        for key, value in sorted(judge_payloads.items()):
+            yield f"content-{key}", judge_content(key, value)
 
     pages = Pages()
     with publish(output) as stage:
@@ -173,18 +204,22 @@ def render(analysis, output, kind, summary_only, overrides):
                     pages.page(stage / f"instances/{key}.html", {"meta": header, "mode": "bundle", "page": "instance",
                                "instance": detail, "navigation": sorted({r["instance_key"] for r in observation
                                                                              if r["dataset"] == detail["instance"]["dataset"]})})
-                run_rows = {r["run_id"]: r for r in observation}
                 for run, attempt in trace_keys:
                     pages.page(stage / f"traces/{run}-{attempt}.html",
                                {"meta": header, "mode": "bundle", "page": "trace",
-                                "trace": trace(run, attempt), "observation": run_rows[run]})
+                                "trace": trace(run, attempt), "observation": native_runs[run]})
                 payload_pages = Pages(payload_only=True)
                 for sha, ref in sorted(catalog.items()):
                     payload_pages.page(stage / f"payloads/{sha}.html",
                                {"meta": {k: header[k] for k in ("experiment_id", "synthetic", "partial_notices")},
                                 "content": content(sha, ref)})
+                for key, value in sorted(judge_payloads.items()):
+                    payload_pages.page(stage / f"payloads/{key}.html",
+                               {"meta": {k: header[k] for k in ("experiment_id", "synthetic", "partial_notices")},
+                                "content": judge_content(key, value)})
         size = sum(p.stat().st_size for p in stage.rglob("*") if p.is_file())
         files = {p.relative_to(stage).as_posix(): file_hash(p) for p in sorted(stage.rglob("*")) if p.is_file()}
         write_json(stage / "report_manifest.json", {"schema_version": "report-v1", "analysis_id": meta["analysis_id"],
-                   "format": kind, "report_bytes": size, "threshold_bytes": LIMIT, "files": files})
+                   "format": kind, "report_bytes": size, "threshold_bytes": LIMIT, "files": files,
+                   **({"aoe_judge": header["aoe_judge"]} if judge_report else {})})
     return kind, size

@@ -126,12 +126,13 @@ function showTrace(state) {
         method==="memagent"?"Sequential source chunks, memory updates and final generation":
         method==="rlm"?"Root iterations, executed REPL cells and leaf requests":"Observable execution events";
     return stack(el("div",{class:"crumb"},link("Trace explorer","trace-explorer"),"›",
-        itemKey?link("Instance comparison","query-explorer",{instance:itemKey,run:trace.run_id,tab:"comparison"}):null,"›",trace.attempt_id),
+        itemKey?link("Back to query","query-explorer",{instance:itemKey,run:trace.run_id,attempt:trace.attempt_id,
+            tab:state.return_tab||"comparison",protocol:state.protocol}):null,"›",trace.attempt_id),
         pageTitle(methodName(method)+" trace",briefing),panel(null,p("Run "+trace.run_id,"label"),p("Attempt "+trace.attempt_id+" · "+
             (trace.attempt_id==="a0001"?"Primary":"Diagnostic")+" · "+trace.events.length+" verified events","label"),
             status(row?.execution_state||trace.state),trace.torn_tail?badge("Verified prefix","partial"):null,
             el("nav",{class:"tabs","aria-label":"Trace views"},tabs.map(([key,title])=>el("a",{
-                href:href("trace-explorer",{run:trace.run_id,attempt:trace.attempt_id,instance:itemKey,trace_view:key}),class:key===effective?"active":null},title)))),
+                href:href("trace-explorer",{run:trace.run_id,attempt:trace.attempt_id,instance:itemKey,trace_view:key,return_tab:state.return_tab}),class:key===effective?"active":null},title)))),
         panel(tabs.find(v=>v[0]===effective)?.[1]||"Recorded events",
             ["tree","timeline"].includes(effective)?selector("Event type",sortedUnique(trace.events.map(e=>e.event_type)).map(t=>[t,label(t)]),
                 state.event_type,v=>update({...state,event:null},"event_type",v),"All events"):null,render));

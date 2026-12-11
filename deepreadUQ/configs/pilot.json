@@ -1,0 +1,12 @@
+{
+  "condition": "DR-UQ",
+  "retriever": "vector",
+  "retrieval_top_k": 2,
+  "provider": "openai",
+  "model": "gpt-6-luna",
+  "trajectories": 5,
+  "generations": 2,
+  "concurrency": 1,
+  "max_elementary_actions": 10,
+  "max_policy_calls": 11
+}

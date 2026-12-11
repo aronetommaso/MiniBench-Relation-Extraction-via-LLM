@@ -24,7 +24,7 @@ const tasks = {
 };
 const navGroups = {
     Experiment: ["Overview", "Leaderboard"],
-    Performance: ["AOE Analysis", "DocRED Analysis", "Dataset", "Efficiency", "Statistical Analysis"],
+    Performance: ["AOE Analysis", ...(meta.aoe_judge ? ["AOE Judge"] : []), "DocRED Analysis", "Dataset", "Efficiency", "Statistical Analysis"],
     Investigate: ["Error Explorer", "Query Explorer", "Trace Explorer"],
     System: ["Resource Ledger", "Reproducibility", "Metric Glossary"]
 };

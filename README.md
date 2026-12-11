@@ -533,3 +533,144 @@ Evaluate, analyze, and render independently by naming the lane with `--target si
 ## Resource sensitivity study
 
 The post-hoc study preserves the original GPT-6 Luna campaigns as the resource-constrained baseline. Its [audit, screening configurations, selection rules and PowerShell commands](RESOURCE_SENSITIVITY.md) cover the separate relaxed-resource regime.
+
+
+## Milestone 10 — AOE evaluation validity
+
+The study reuses the AOE predictions and sealed primary attempts from the baseline and relaxed pilot and test campaigns. The archived regime identifiers are `native_workflow` for the baseline and `ablation` for the relaxed campaign. The relaxed continuation contains only DocRED runs, so AOE uses the archived deterministic evaluation bound to the paused campaign manifest. The Query Explorer links to the complete native dashboard when available. New, content-addressed artifacts are under `results/aoe_evaluation_validity_v1/`.
+
+### Paper, pinned code, and study protocols
+
+| Component | AOE paper | AOE code at `28a4d6b` | MiniBench study |
+| --- | --- | --- | --- |
+| Columns | LLM column remapping and an independent holistic score | LLM CSV remapping and task-configured target columns | All non-key columns in the archived schema-validated prediction |
+| Row identity | Algorithm 1 handles exact keys first, then semantically matches to available gold rows | The assisted path interleaves exact and LLM attempts in prediction order and maps each gold key to its first occurrence. The exact-merge path can multiply pairs when keys repeat. | Retains the v1 graph and judges only residual complete keys in the full semantic profile |
+| Cells | Fractional credit for paraphrases, partial text and list overlap. Section 3.1 identifies GPT-4o as the cell judge. | Numeric cleaning and tolerance, with LLM credit for non-numeric mismatches. The main entry point substitutes zero for invalid judge replies. | Explicit deterministic rules, independently versioned semantic credit and unresolved states |
+| Missing values and aggregation | Appendix J charges extra and missing rows. Appendix O.2 allows equivalent empty-like values. Appendix K reports macro case scores across repeated runs. | Counts configured target slots across both tables. Both numeric missing values or both empty strings can earn credit. | Reports informative and fixed-slot F1 with v1 missing categories and original primary attempts |
+
+[Paper](https://aclanthology.org/2026.aacl-long.160.pdf) · [Pinned evaluator](https://github.com/tianyumyum/AOE/blob/28a4d6b0937dbfc55a425392b6bb5c7f5789a8b4/src/eval/eval_parallel.py) · [Task configuration](https://github.com/tianyumyum/AOE/blob/28a4d6b0937dbfc55a425392b6bb5c7f5789a8b4/config/task_config.yaml) · [Pinned rubrics](https://github.com/tianyumyum/AOE/blob/28a4d6b0937dbfc55a425392b6bb5c7f5789a8b4/config/prompt_templates_eval.yaml)
+
+| MiniBench protocol | Row alignment | Cell comparison |
+| --- | --- | --- |
+| `full-schema-deterministic-v1` | Original | Archived scores, checked against exact replay |
+| `full-schema-normalized-v1` | Original | Typography on semantic columns and unambiguous labeled rates on Methodology Performance |
+| `full-schema-cell-judge-v1` | Original | Normalization plus a blind judge for unresolved semantic cells |
+| `full-schema-row-cell-judge-v1` | Original plus semantic one-to-one matches among residual rows | Same rubric as cell-only |
+
+A row verdict is `same`, `different` or `abstain`. The judge sees key fields and task context only. Each graph component is matched at maximum cardinality before minimizing and maximizing cell credit. Row credit equals cardinality. Cell F1 is `2 × credit / (gold + predicted)`. The informative denominator counts informative cells across all rows. The fixed-slot denominator counts all target slots. Both sides empty yields undefined F1. Duplicate predictions remain in the denominators. Uncertain delivery and unresolved semantic decisions remain pending.
+
+The `cell-equivalence-v2` rubric uses 1 for equivalence, 0 for material contradiction or irrelevance, and 0.25, 0.50 or 0.75 for partial text credit. Partial structured lists use `0.8 × matched distinct items / gold distinct items`, rounded half up to two decimals. An unsupported addition cannot earn credit or qualify as full equivalence. Numeric judgments require agreement on metric, scale and task conditions and exact numerical spans checked with Decimal. Exact labels and v1 missing categories remain deterministic. Explicit negatives such as `None` and `No improvement` can be informative.
+
+The offline dashboard reports F1, coverage, rankings on shared instances and per-task and per-column paired deltas. Column-level values use the global alignment witnesses. The Query Explorer includes gold, predictions, source documents, alignment and decision records, and links to archived execution traces. DocRED retains its original evaluation. The original test scores were already seen, so this is a post-hoc methodological study. Score increases alone provide no evidence of improved validity.
+
+### Final report for the extended-resource test
+
+The report command can join an archived analysis with a verified exploratory AOE judge export. It uses the original deterministic results as the primary scores and adds the Luna protocols, paired deltas, coverage, request receipts, and judge costs as separate views. Its scope is the 360 planned test runs in the complete extended-resource analysis. The active Query and Trace Explorers include all 60 AOE and DocRED queries. The report bundle uses local files and opens from `report.html`.
+
+```powershell
+$analysis = '.\results\relaxed_resource_limits_combined_test_v1\analysis\study-v1-complete'
+$judge = '.\results\aoe_evaluation_validity_luna56_v1\reports\1f605d8f03803bee9d9c7da290f944ecae5503ce620d056b72d1614f79635364'
+python .\generate_report.py --analysis $analysis --aoe-judge-report $judge --output .\results\final_report_relaxed_v1 --format bundle
+```
+
+The source paths refer to the archived experiment and the existing exploratory judge bundle. An output directory with different contents requires a new output path. Keep the report folder together when moving or sharing it. Report generation uses the saved records and incurs no model calls.
+
+### Guided workflow
+
+From the repository directory, with the project virtual environment active, run:
+
+```powershell
+python .\evaluate_aoe.py
+```
+
+The launcher uses the current study configuration and prepares the plans. It shows the exact plan hash and estimate before asking for a spending cap in USD and an explicit confirmation for each live phase. It skips validated calibration already in the ledger and resumes a previously approved plan using the existing runner. When the held-out decisions are ready, enter the paths to the independent annotations and adjudication. A passing calibration requires separate confirmation before the launcher freezes the judge.
+
+Press Enter at a spending prompt to pause and build the HTML from saved results. The launcher prints the HTML path after a completed or paused workflow. To generate only the HTML, use `python .\evaluate_aoe.py --report-only`. If the study has an approved freeze, the report uses its saved reevaluation decisions. Otherwise, it shows the deterministic results.
+
+### Exploratory evaluation without reviewers
+
+Run from the repository directory with the virtual environment active.
+
+```powershell
+python .\evaluate_aoe.py --exploratory
+```
+
+This mode prepares a distinct exploratory plan for the archived AOE predictions and asks you to approve its hash and spending cap. It uses the same judge rubric and cost controls. It skips human calibration and keeps exploratory judge decisions in their own ledger namespace. The original deterministic protocol remains the primary result. The HTML and JSON exports explicitly identify the exploratory mode. It includes both resource regimes, the pilot and test splits, and all AOE queries. The launcher writes the HTML after execution or a budget pause.
+
+To regenerate the HTML from saved exploratory judgments, use `python .\evaluate_aoe.py --exploratory --report-only`. Use the launcher without `--exploratory` to return to the human-reviewed workflow. Completed calibration requests from before exploratory mode can be reused after verifying their inputs and saved receipts.
+
+### Offline workflow
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+$config = '.\configs\aoe_study_v1.json'
+& $py -m evaluation.aoe_study --config $config audit
+& $py -m evaluation.aoe_study --config $config calibration-export
+& $py -m evaluation.aoe_study --config $config plan --phase calibration --partition development
+& $py -m evaluation.aoe_study --config $config plan --phase calibration --partition heldout
+& $py -m evaluation.aoe_study --config $config evaluate-offline
+& $py -m evaluation.aoe_study --config $config report
+& $py -m pytest -q tests
+```
+
+The commands print the output paths. The audit estimates unique judge generations and token-count requests at potential coverage, including conditional cells from every admissible semantic row candidate. Actual dispatch only judges cells on accepted edges. The local input forecast uses rendered UTF-8 bytes divided by four, rounded up. Provider usage is accounted separately.
+
+### Independent calibration and paid phases
+
+The blind review pack has 240 cases separated by pilot source or controlled fixture partition. It has 60 cases per kind in each partition and 48 intentional held-out repeats. Keep the partition index and fixture expectations coordinator-only. Two independent reviewers fill the public pack without model answers or extraction identities. Each JSON annotation file uses the pack digest, a distinct reviewer identifier and case IDs. Adjudication uses the same format and includes exactly the disagreements for the partition being reported.
+
+```json
+{
+  "pack_sha256": "<digest printed in the review pack>",
+  "reviewer": "reviewer-a",
+  "labels": {
+    "<case_id>": {"verdict": "partial", "score": 0.5}
+  }
+}
+```
+
+The gate requires class coverage, at least 80% determinate exact agreement and at most 10% false equivalence for each kind on the held-out cases. Missing provider responses block the gate. The report measures Cohen's κ, score MAE, confusion matrices, per-class precision and recall, coverage, abstentions, and repeat stability. Fixture variants provide controlled coverage and are limited evidence about real AOE cases.
+
+The candidate is OpenAI `gpt-6.1-terra` via Responses with strict JSON schemas. GPT-4o is the historical comparison point. OpenAI documents that the Responses input-token counting endpoint is free. The configuration records a zero USD ceiling for that endpoint and the source of the billing terms. Responses generation is billed and requires separate plan approval and a budget cap. [Token-count billing terms](https://help.openai.com/en/articles/4936856-understanding-and-counting-tokens) Account availability is checked only after live authorization. [GPT‑6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) · [Deprecations](https://developers.openai.com/api/docs/deprecations) · [Input token counting](https://developers.openai.com/api/docs/guides/token-counting)
+
+These separately authorized commands require actual plan hashes, approved USD caps and completed review files. Generate both calibration plans using the final verified settings first.
+
+```powershell
+& $py -m evaluation.aoe_study --config $config run --approve-plan $developmentHash --max-cost-usd $developmentCap
+& $py -m evaluation.aoe_study --config $config run --approve-plan $heldoutHash --development-plan $developmentHash --max-cost-usd $heldoutCap
+& $py -m evaluation.aoe_study --config $config calibration-report --plan $heldoutHash --development-plan $developmentHash --review-a $reviewA --review-b $reviewB --adjudication $adjudication
+& $py -m evaluation.aoe_study --config $config freeze --approve-review $passingReviewHash
+& $py -m evaluation.aoe_study --config $config plan --phase reevaluation --freeze $freezeHash
+& $py -m evaluation.aoe_study --config $config run --approve-plan $reevaluationHash --max-cost-usd $reevaluationCap
+& $py -m evaluation.aoe_study --config $config status --plan $reevaluationHash
+& $py -m evaluation.aoe_study --config $config report --plan $reevaluationHash
+```
+
+Use `--resume` with the same plan and an explicit budget at least as large as the previous approval to continue. The evaluation ledger reserves before dispatch, verifies the untruncated provider token count, reconciles conservatively with usage, and retains reservations for uncertain deliveries. Identical full-context requests share validated decisions across methods and regimes. An attempt with a recorded intention and no valid receipt is never resent automatically. Use the same `--fixture` file at planning and execution to exercise the workflow without credentials. Fixture approvals, ledger and reports are isolated from live evaluation.
+
+## Standalone scientific presentation
+
+Generate the English thesis presentation from the local archived campaigns and the sealed exploratory AOE evaluation.
+
+```powershell
+& .\.venv\Scripts\python.exe .\generate_presentation.py --config .\configs\presentation_v1.json --output .\results\presentation\minibench_presentation.html
+Start-Process -FilePath '.\results\presentation\minibench_presentation.html'
+```
+
+The generated HTML can be copied by itself and opened directly in a modern browser. It includes the slide route, presenter notes, filtered AOE and DocRED dashboards, query summaries for the full experiment, and complete replays for the 18 curated runs. Use Slides to open the overview or print the slide deck. The cover identity fields and the case selection are set in `configs/presentation_v1.json`. Generation verifies the pinned archives and writes the presentation with no provider requests.
+
+The AOE dashboard presents the archived exploratory judge alongside the original deterministic reference. Use Evaluation sensitivity to switch among available scores, the same recorded predictions across protocols, and the cohort shared by all six methods. Missing scores and unknown request deliveries have explicit states. The provenance appendix records the source revisions, campaign plans, historical resource estimates, and packaging redactions.
+
+The six-view visual prototype uses the same embedded catalog and payloads and writes a separate review artifact.
+
+```powershell
+& .\.venv\Scripts\python.exe .\generate_presentation.py --prototype
+Start-Process -FilePath '.\results\presentation\minibench_visual_prototype.html'
+```
+
+Generate and open the complete 26-slide editorial edition with its archived task query pinned above the replay workspace.
+
+```powershell
+& .\.venv\Scripts\python.exe .\generate_presentation.py --editorial
+Start-Process -FilePath '.\results\presentation\minibench_presentation_v2.html'
+```

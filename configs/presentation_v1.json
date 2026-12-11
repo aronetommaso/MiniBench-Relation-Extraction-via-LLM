@@ -1,0 +1,110 @@
+{
+  "schema": "minibench-presentation-config-v1",
+  "archives": [
+    {
+      "regime": "baseline",
+      "split": "test",
+      "analysis": "results/benchmark_openai_luna_v2/analysis/minibench_openai_luna_v2/a0001",
+      "analysis_id": "afa48089e331eacc19431df829141dbbedab6653c2ef67dca0988ad914f42fab"
+    },
+    {
+      "regime": "relaxed",
+      "split": "test",
+      "analysis": "results/relaxed_resource_limits_combined_test_v1/analysis/study-v1-complete",
+      "analysis_id": "f948478e4e5a33b9e61f93bb4ed935c665ff7907e5b3a41578d5b1b818a688bf"
+    },
+    {
+      "regime": "baseline",
+      "split": "pilot",
+      "analysis": "results/pilot_openai_luna_v2/analysis/minibench_openai_luna_v2/a0001",
+      "analysis_id": "e872082b7d9e8b74853ffcdd755040858a50bbaff9acc0b432f6aa1f467003e9"
+    },
+    {
+      "regime": "relaxed",
+      "split": "pilot",
+      "analysis": "results/relaxed_resource_limits_combined_pilot_v1/analysis/study-v1",
+      "analysis_id": "cee85e414cea34e26af9d88f8e36e60aa07f7e31e70c23d2f5f3337daa33b492"
+    }
+  ],
+  "dataset_root": "data",
+  "judge_report": "results/aoe_evaluation_validity_luna56_v1/reports/1f605d8f03803bee9d9c7da290f944ecae5503ce620d056b72d1614f79635364",
+  "title": "Beyond the Context Window",
+  "subtitle": "A comparative study of LLM architectures for structured information extraction",
+  "author": "Author",
+  "supervisor": "Supervisor",
+  "institution": "Institution",
+  "cases": [
+    {
+      "run": "f4516c28612de3fec990fac6ff78901e3c4be53eefb87e60ba34b410539b7421",
+      "note": "One complete request with equivalent and partial cell decisions."
+    },
+    {
+      "run": "ee3f960fc0c42e2143ce50d2aaf9a00ae265a7c3037c20f6d65a99ba4fdcea4f",
+      "note": "The same query reaches its round limit without a final table."
+    },
+    {
+      "run": "00dca3115e050f3d4c59df4f90f10fd95d939eaf8c6b433185ffffd2b2edcc09",
+      "note": "The baseline Medical request returns incomplete output."
+    },
+    {
+      "run": "8063f5d37cdc40bc95f170d15013e045dced4fe46626551f80b772abc9b13fa1",
+      "note": "The same Medical query produces a valid table with unresolved semantic decisions."
+    },
+    {
+      "run": "6736cde455b5abe9cd4f684c156ceb00979393fa223d8a3abb0954dc1f10d37a",
+      "note": "Lexical retrieval and recorded section reads on TimeQuestions."
+    },
+    {
+      "run": "c3640784f65f5f8cb5cdf3668cbb6df5a9d2881584544f33e6c4c6832112b8dc",
+      "note": "Embedding retrieval on TimeQuestions."
+    },
+    {
+      "run": "2f013a069f9898edacfa82f0149cb15a53cee2409281823c9cfb85df5389d177",
+      "note": "Hybrid retrieval on the same query. All three receive 0.50 Cell F1."
+    },
+    {
+      "run": "d4c3efec3b47041074f342fe601a13affd7d71b5cea1916ee3373c9296c5768a",
+      "note": "The attempt budget prevents extraction after index preflight."
+    },
+    {
+      "run": "462ec131ba8fde0848ed1cef89c0e8d46b4a8eccc6cf8e043adade906edb445c",
+      "note": "The 8,510-token paragraph exceeds the embedding input guard."
+    },
+    {
+      "run": "d7eea9c47dbcc929af1cfb507b5bc3a2a454145249fb10fc1ee63d5c3e16b768",
+      "note": "An oversized update is rejected by the visible memory guard."
+    },
+    {
+      "run": "b91ee18c7148bde9d59f4851eb9fdd6addb759bfb08eb8ba7463275fedbc4973",
+      "note": "Several accepted updates precede a valid table with limited cell credit."
+    },
+    {
+      "run": "2ea28442f141dc4212c8f3d8fd907fb145254e5eae5f5fe8ca0ef3c6565689cd",
+      "note": "Five recorded leaf calls and distinct semantic cell verdicts."
+    },
+    {
+      "run": "759594a4cd547fdbefe995ddc44a9afbb4511d7cec6ef48ed7ba5d675932441a",
+      "note": "Compare gold and predicted triples and their evidence."
+    },
+    {
+      "run": "0e9b97ded86a062fc3fc09ed5d3c5d4b4becbd81caccba4e1d3eb2ddf7217c07",
+      "note": "Compare the same document after recurrent memory processing."
+    },
+    {
+      "run": "d4908f1e9c92f1b87c7e67cd79774068a876242392a72408c60b34e870a3dd96",
+      "note": "The last provider request times out with unknown delivery."
+    },
+    {
+      "run": "f49898ecec3458a9e7a190ef16fb6d7e42bc48cc1392ec7187f19ab0be6ef3e5",
+      "note": "A valid table receives an invalid judge response that leaves the result pending."
+    },
+    {
+      "run": "00119852b655442e8b56ac4d9554ae50722fb5731fffaeacc9d6e05310af5113",
+      "note": "An archived cell judgment records unrelated content."
+    },
+    {
+      "run": "71ebfd15a64f47feb16f9e1c9651332f6cc66eea6db686302f3ca47494bd61ea",
+      "note": "A real abstention and invalid judge responses remain distinct states."
+    }
+  ]
+}

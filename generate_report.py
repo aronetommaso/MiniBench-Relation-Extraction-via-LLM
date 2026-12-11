@@ -13,6 +13,7 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--format", choices=("auto", "standalone", "bundle"), default="auto")
     parser.add_argument("--summary-only", action="store_true")
+    parser.add_argument("--aoe-judge-report", type=Path, help="Verified exploratory AOE report directory")
     parser.add_argument("--input-root", action="append", default=[], metavar="NAME=PATH",
                         help="Relocate a verified experiment, dataset, or evaluation input")
     args = parser.parse_args(argv)
@@ -23,7 +24,7 @@ def main(argv=None):
             if not sep or not name or not path or name in roots:
                 raise ValueError(f"invalid input root override: {override}")
             roots[name] = Path(path).resolve()
-        kind, size = render(args.analysis, args.output, args.format, args.summary_only, roots)
+        kind, size = render(args.analysis, args.output, args.format, args.summary_only, roots, judge_report=args.aoe_judge_report)
         print(f"Report written to {args.output / 'report.html'} ({kind}, {size:,} bytes)")
     except (OSError, ValueError, TypeError, KeyError, ArithmeticError, AttributeError) as error:
         print(f"report: {error}", file=sys.stderr)
