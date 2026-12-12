@@ -83,6 +83,9 @@ class RunStore:
                     if event["event_type"] == "dispatch_intended"]
             if any(state != "not_sent" for state in sent):
                 self.interrupted[journal.run_id] = "delivery_unknown" if "delivery_unknown" in sent else "interrupted"
+            elif self.manifest["config"].get("runtime_protocol") == "reliability-v1" and any(
+                    event["event_type"] == "runtime_snapshot" for event, _ in events):
+                self.interrupted[journal.run_id] = "interrupted"
 
     def histories(self, *, repair=False):
         for path in sorted((self.root / "attempts").glob("*/a0001/events.jsonl")):
@@ -100,6 +103,10 @@ class RunStore:
         observer.calls = sum(event["event_type"] in {"generation_request", "embedding_request"} for event, _ in events)
         return observer
 
+    def operation_events(self, operation):
+        journal = Journal(self.root, operation, "a0001", self.secrets)
+        return journal.read()
+
     def start_instance(self):
         self.instance_deadline = perf_counter() + self.ledger.limits["instance_timeout_seconds"]
 
@@ -114,8 +121,8 @@ class RunStore:
         return summarize_resources([(run, events) for _, run, events in self.histories()], self.ledger)
 
 
-def annotate(path, analysis):
-    save(path / "uncertainty.json", analysis)
+def annotate(path, analysis, *, suffix=""):
+    save(path / f"uncertainty{suffix}.json", analysis)
     columns = ("record_id", "record_key", "column", "selected_value", "frequencies", "presence_probability",
                "row_presence_probability", "missing_frequency", "category_frequencies", "u_tot", "u_gen", "u_exploration",
                "beta", "trajectories", "samples", "matching", "v_gen", "v_tot", "v_exploration")
@@ -125,4 +132,4 @@ def annotate(path, analysis):
     for cell in analysis["cells"]:
         writer.writerow({name: canonical(value).decode() if isinstance(value, (list, dict)) else value
                          for name in columns if (value := cell.get(name)) is not None})
-    atomic(path / "annotated_table.csv", buffer.getvalue().encode("utf-8-sig"))
+    atomic(path / f"annotated_table{suffix}.csv", buffer.getvalue().encode("utf-8-sig"))

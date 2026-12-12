@@ -516,24 +516,31 @@ class LLM:
         finally:
             self.observe_result(call)
 
-    def text_request(self, messages, max_output_tokens, *, model=None):
+    def text_request(self, messages, max_output_tokens, *, model=None, response_schema=None):
         """Build the provider payload for an independent text request."""
         model = self.model if model is None else model
         if self.provider == "gemini":
-            return {"model": model, "messages": messages, "max_tokens": max_output_tokens}
-        return {
+            payload = {"model": model, "messages": messages, "max_tokens": max_output_tokens}
+            if response_schema is not None:
+                payload["response_format"] = {"type": "json_schema", "json_schema": response_schema}
+            return payload
+        payload = {
             "model": model, "input": messages, "max_output_tokens": max_output_tokens,
             "truncation": "disabled", "store": False, **_sampling_settings(model),
         }
+        if response_schema is not None:
+            payload["text"] = {"format": {"type": "json_schema", **response_schema}}
+        return payload
 
-    def generate(self, messages, *, max_output_tokens, phase, simulate=None):
+    def generate(self, messages, *, max_output_tokens, phase, simulate=None, response_schema=None):
         """Send a bounded stateless turn and record the provider's visible text."""
         if [message["role"] for message in messages] != ["system", "user"]:
             raise ValueError("Stateless generation expects one system message and one user message.")
-        return self.generate_text(messages, max_output_tokens=max_output_tokens, phase=phase, simulate=simulate)
+        return self.generate_text(messages, max_output_tokens=max_output_tokens, phase=phase, simulate=simulate,
+                                  response_schema=response_schema)
 
     def generate_text(self, messages, *, max_output_tokens, phase, simulate=None, model=None,
-                      transport=None, deadline=None, metadata=None):
+                      transport=None, deadline=None, metadata=None, response_schema=None):
         """Bounded text generation with explicit visible history and no native tools."""
         if (
             len(messages) < 2 or messages[0].get("role") != "system" or messages[-1].get("role") != "user"
@@ -545,7 +552,7 @@ class LLM:
         if self.simulated_response is not None and simulate is None:
             raise ValueError("Simulated generation requires scripted text.")
         sent = deepcopy(messages)
-        payload = self.text_request(sent, max_output_tokens, model=model)
+        payload = self.text_request(sent, max_output_tokens, model=model, response_schema=response_schema)
         call = self._bounded_call(sent, payload, max_output_tokens=max_output_tokens, simulated=simulate is not None)
         call.update(phase=phase, **(metadata or {}))
         self.observe_request(call, payload, simulated=simulate is not None, blocked=not call.get("input_accepted"))

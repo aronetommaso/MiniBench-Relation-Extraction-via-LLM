@@ -1,0 +1,26 @@
+{
+  "condition": "DR-KG-UQ",
+  "retriever": "vector",
+  "retrieval_top_k": 2,
+  "provider": "openai",
+  "model": "gpt-6-luna",
+  "trajectories": 5,
+  "generations": 5,
+  "concurrency": 5,
+  "max_elementary_actions": 20,
+  "max_policy_calls": 21,
+  "base_match_action_budget": true,
+  "intermediate_kg": false,
+  "kg_in_finalization": false,
+  "online_uq": false,
+  "adaptive_stop": true,
+  "checkpoint_samples": 3,
+  "max_checkpoints": 2,
+  "checkpoint_triggers": [
+    "stop",
+    "conflict",
+    "new_record",
+    "unsupported",
+    "stagnation"
+  ]
+}

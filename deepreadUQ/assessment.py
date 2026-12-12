@@ -8,7 +8,7 @@ from evaluation.aoe import DETERMINISTIC, evaluate
 from .table_graph import table_to_graph
 
 
-def evaluate_prediction(record, prediction, analysis, scope, config):
+def evaluate_prediction(record, prediction, analysis, scope, config, *, representation="legacy"):
     metrics, alignment, cells = evaluate(record, prediction or {"rows": []}, scope, config, DETERMINISTIC)
     columns = [column["name"] for column in record["table_schema"]["columns"]]
     annotation = {(cell["record_id"], cell["column"]): cell for cell in analysis["cells"]}
@@ -24,7 +24,8 @@ def evaluate_prediction(record, prediction, analysis, scope, config):
         else:
             row = prediction["rows"][predicted_index]
             category = "missing_cell" if cell["classification"] == "missing_cell" else "produced_cell"
-        key = next(iter(table_to_graph({"rows": [row]}, record["task"], columns)["records"]))
+        graph = table_to_graph({"rows": [row]}, record["task"], columns, representation=representation, query=record["query"])
+        key = next(iter(graph["records"]))
         UQ = annotation.get((key, cell["column"]))
         examples.append({"category": category, "error": cell["fixed_units"] != 2, "classified_as": cell["classification"],
                          "instance_id": record["record_id"], "column": cell["column"],
@@ -34,7 +35,7 @@ def evaluate_prediction(record, prediction, analysis, scope, config):
             "metrics": metrics, "alignment": alignment, "cells": cells, "error_examples": examples}
 
 
-def rank_metrics(examples, score):
+def rank_metrics(examples, score, *, include_curve=True):
     available = [row for row in examples if row[score] is not None]
     positive = sum(row["error"] for row in available)
     negative = len(available) - positive
@@ -53,16 +54,16 @@ def rank_metrics(examples, score):
 
     errors = size = 0
     risk_curve = []
+    area = previous = 0.0
     for _, tie in groupby(sorted(available, key=lambda row: row[score]), key=lambda row: row[score]):
         values = list(tie)
         errors += sum(row["error"] for row in values)
         size += len(values)
-        risk_curve.append({"coverage": size / len(available), "risk": errors / size})
-    previous = 0.0
-    area = 0.0
-    for point in risk_curve:
-        area += point["risk"] * (point["coverage"] - previous)
-        previous = point["coverage"]
+        coverage, risk = size / len(available), errors / size
+        area += risk * (coverage - previous)
+        previous = coverage
+        if include_curve:
+            risk_curve.append({"coverage": coverage, "risk": risk})
     return {"eligible": len(available), "total": len(examples), "errors": positive, "correct": negative,
             "auroc": roc / (positive * negative) if positive and negative else None,
             "auprc": average_precision if positive and negative else None,

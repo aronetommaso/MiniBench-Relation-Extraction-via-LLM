@@ -4,6 +4,8 @@ from collections import defaultdict
 
 from evaluation.common import fingerprint
 
+from .checkpoints import policy_feedback
+
 
 class Evidence:
     def __init__(self, index, sources, config):
@@ -14,10 +16,18 @@ class Evidence:
             for doc, nodes in index.nodes_by_doc.items()
         }
         self.texts = {}
+        self.acquisition = defaultdict(set)
         self.facts = {}
         self.online = None
         self.recent_progress = []
         self.total_retrieved = self.repeated_retrieved = self.empty_tools = 0
+
+    def observe_text(self, doc_id, node, position, text, action):
+        if not isinstance(text, str) or not text.strip():
+            return
+        self.documents[doc_id]["observed"].add((node, position))
+        self.texts[(doc_id, node, position)] = text
+        self.acquisition[(doc_id, node, position)].add(action)
 
     def observe(self, action, result):
         count = len(self.texts)
@@ -34,17 +44,16 @@ class Evidence:
                     self.total_retrieved += 1
                     self.repeated_retrieved += coordinate in doc["retrieved"]
                     doc["retrieved"].add(coordinate)
-                    doc["observed"].add(coordinate)
                     if len(ref["paragraph_indexes"]) == 1:
-                        self.texts[(ref["doc_id"], *coordinate)] = hit["text"]
+                        self.observe_text(ref["doc_id"], *coordinate, hit.get("text"), "SEARCH")
+                for neighbor in hit.get("neighbors", []):
+                    self.observe_text(ref["doc_id"], ref["node_id"], neighbor["paragraph_index"], neighbor.get("text"), "SEARCH")
         else:
             ref = result.get("ref", {})
             for item in result.get("paragraphs", []):
-                coordinate = (ref["node_id"], item["paragraph_index"])
                 doc = self.documents[ref["doc_id"]]
-                doc["observed"].add(coordinate)
                 doc["sections"].add(ref["node_id"])
-                self.texts[(ref["doc_id"], *coordinate)] = item.get("text", "")
+                self.observe_text(ref["doc_id"], ref["node_id"], item["paragraph_index"], item.get("text"), "READ")
         self.empty_tools += not (result.get("results") or result.get("paragraphs"))
         self.recent_progress.append(len(self.texts) - count)
 
@@ -66,6 +75,17 @@ class Evidence:
     def resources(self):
         return {"retrieved_paragraphs": self.total_retrieved, "repeated_retrieved_paragraphs": self.repeated_retrieved,
                 "empty_tool_results": self.empty_tools, "new_evidence_per_action": self.recent_progress}
+
+    def evidence_references(self):
+        return [{"doc_id": doc, "node_id": node, "paragraph_index": pos, "actions": sorted(actions)}
+                for (doc, node, pos), actions in sorted(self.acquisition.items())]
+
+    def incompleteness_risk(self):
+        # AOE provides the corpus for the task. Treat each nonempty supplied source as a candidate.
+        eligible = {doc: item for doc, item in self.documents.items() if item["total_paragraphs"]}
+        unseen = [doc for doc, item in eligible.items() if not item["observed"]]
+        return {"basis": "unobserved_nonempty_supplied_documents", "candidate_documents": len(eligible),
+                "unobserved_documents": unseen, "unobserved_fraction": len(unseen) / len(eligible) if eligible else None}
 
     def rerank(self, hits, top_k):
         if not hits:
@@ -125,15 +145,19 @@ class Evidence:
                  "status": "conflict" if len(facts) > 1 else "supported" if facts[0]["evidence"] else "candidate",
                  "alternatives": facts} for (record, column), facts in sorted(values.items())]
 
-    def has_promising_work(self):
-        uncovered = any(item["retrieved"] and not item["sections"] for item in self.documents.values())
-        unseen = len(self.documents) > 1 and any(not item["observed"] for item in self.documents.values())
-        return uncovered or unseen or any(item["status"] != "supported" for item in self.export_facts())
+    def supported_memory(self):
+        memory = []
+        for item in self.export_facts():
+            supported = [fact for fact in item["alternatives"] if fact["evidence"]]
+            if supported:
+                memory.append({**item, "alternatives": supported, "status": "conflict" if len(supported) > 1 else "supported"})
+        return memory
 
     def policy_context(self):
         context = {}
         if any(self.config[key] for key in ("coverage", "adaptive_stop", "intermediate_kg")):
             context["document_coverage"] = self.coverage()
+            context["documentary_incompleteness_risk"] = self.incompleteness_risk()
         if self.config["intermediate_kg"]:
             context["intermediate_graph"] = self.export_facts()
         if self.config["evidence_proxies"]:
@@ -145,6 +169,6 @@ class Evidence:
                     for record in sorted({item["record"] for item in graph})},
                 "recent_evidence": self.recent_progress[-3:], **self.resources(),
             }
-        if self.online is not None and not self.config["blind_online_uq"]:
-            context["finalize_now_entropy"] = self.online
+        if self.online is not None:
+            context["checkpoint_feedback"] = policy_feedback(self.online, self.config)
         return context
