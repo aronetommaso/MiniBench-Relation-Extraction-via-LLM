@@ -22,7 +22,7 @@ from .semantic_uncertainty import calculate
 
 
 VERSION = "aoe-hard-sese-final-answer-v1"
-DEFAULT = OUTPUT / "hard-sese-preparation-v1"
+DEFAULT = OUTPUT / "hard-sese-preparation-v4"
 LIVE = OUTPUT / "hard-sese-live-v1"
 ARMS = ("DR-REFINE-BLIND", "DR-REFINE-SHANNON", "DR-REFINE-SESE")
 PHASES = ("nested", "verification", "refinement", "judge", "association")
@@ -31,7 +31,10 @@ PHASES = ("nested", "verification", "refinement", "judge", "association")
 def code_hashes():
     paths = [*sorted((ROOT / "deepreadUQ").glob("*.py")), *sorted((ROOT / "evaluation").glob("*.py")),
              *sorted((ROOT / "evaluation/aoe_semantic_posthoc").glob("*.py")),
-             ROOT / "llm.py", ROOT / "experiments/accounting.py", ROOT / "experiments/persistence.py"]
+             *sorted((ROOT / "evaluation/aoe_study").glob("*.py")),
+             *sorted((ROOT / "methods").glob("deepread*.py")),
+             ROOT / "llm.py", ROOT / "prompts.py", ROOT / "benchmark.py", ROOT / "aoe_sampling.py",
+             ROOT / "experiments/accounting.py", ROOT / "experiments/persistence.py"]
     return {str(p.relative_to(ROOT)): digest_bytes(p.read_bytes()) for p in paths}
 
 
@@ -48,6 +51,7 @@ def historical_cost_anchors(cfg, pricing, nested):
     price = pricing_table(pricing)[cfg["provider"], cfg["model"], "generation"]
     average_input = Decimal(refinement["usage"]["input_tokens"]["known_subtotal"]) / refinement["logical_calls"]
     refinement_full = 216 * (average_input * amount(price["input_rate"]) + 8192 * amount(price["output_rate"])) / 1000000
+    headroom = max(amount(v["finalization_and_concurrent_policy_headroom_per_instance_usd"]) for v in nested.values())
     return {"nested_generation_operational_usd": str(4 * amount(previous["historical_operational_generation_usd"])),
         "nested_generation_cautious_usd": str(4 * amount(previous["historical_cautious_generation_usd"])),
         "embedding_contractual_upper_usd": str(embeddings),
@@ -55,6 +59,8 @@ def historical_cost_anchors(cfg, pricing, nested):
         "refinement_historical_input_full_8192_output_usd": str(refinement_full),
         "refinement_same_input_full_output_and_one_retry_usd": str(2 * refinement_full),
         "historical_refinement_mean_input_tokens": str(average_input),
+        "nested_concurrent_admission_headroom_usd": str(headroom),
+        "nested_cautious_consumption_plus_admission_headroom_usd": str(4 * amount(previous["historical_cautious_generation_usd"]) + embeddings + headroom),
         "uncertainties": ["Semantic class payloads may exceed historical refinement input sizes.",
             "Equivalence verification and final judging require conditional cache-aware preflights.",
             "Historical runtime estimates cover six development queries, scaled to 24; task complexity varies.",
@@ -286,7 +292,45 @@ def align(plan, root, *, historical=False, decisions=None, development_only=Fals
         "unresolved_comparisons": sum(d["verdict"] is None for r in outputs.values() for k in ("records", "entities", "values")
                                       for d in r["alignment"][k]["decisions"]),
         "note": "Cell comparisons are rebuilt after record verification. New conditional scopes are separately recorded in the same bounded phase."})
+    if historical and development_only and publish:
+        development_audit(plan, root, binding)
     return binding
+
+
+def development_audit(plan, root, binding):
+    """Gold-free calibration and cost proxy on the six development queries only."""
+    from llm import measure_request
+    client = get_client(plan["config"], None, None, final=True)
+    source = archive_sources(plan, root, historical=True)["development"]
+    audit = alignment_audit(binding)
+    for case, result in binding["results"].items():
+        bundle = refinement_packet(source, case, plan["config"], result)
+        packet, _ = compact_context(bundle["common"])
+        if expand_context(packet) != bundle["common"]:
+            raise ValueError("compact feedback lost information")
+        audit[case]["payload_parity_sha256"] = parity(bundle)
+        audit[case]["input_tokens"] = {arm: measure_request(client.text_request(refinement_messages(bundle, arm), 8192))[1] for arm in ARMS}
+        audit[case]["all_arms_fit_input_cap"] = max(audit[case]["input_tokens"].values()) <= plan["config"]["max_input_tokens"]
+        audit[case]["review_examples"] = {kind: [
+            {"members": [result["alignment"][kind]["items"][m]["value"] for m in cls["members"]], "scope": cls["scope"]}
+            for cls in list(result["alignment"][kind]["classes"].values())[:3]] for kind in ("entities", "records", "values")}
+    save(root / "development-audit.json", {"queries": audit, "api_calls": 0,
+        "false_merges_and_splits": "Controlled fixtures pass; real semantic mistakes require manual class review or separately authorized verification.",
+        "comparison_cohort_used_for_calibration": False})
+    lines = ["# Development-only semantic alignment audit", "", "No correctness references or API calls were used for alignment.", "",
+        "| Query | Structural graph classes | Semantic graph classes | BLIND input | SHANNON input | SeSE input | Fits all arms |",
+        "|---|---:|---:|---:|---:|---:|---|"]
+    for case, row in audit.items():
+        values = row["input_tokens"]
+        lines.append(f"| {case} | {row['graph_classes_structural']} | {row['graph_classes_semantic']} | "
+            f"{values[ARMS[0]]} | {values[ARMS[1]]} | {values[ARMS[2]]} | {row['all_arms_fit_input_cap']} |")
+    pre = load(root / "alignment-preflight.json")
+    lines += ["", f"Initial unique comparisons including target-exclusion frames: {pre['unique_initial_comparisons']}.",
+        f"At most {pre['initial_batches_without_retry_upper']} initial batches before retries and conditional record/cell comparisons.",
+        f"Point-transport input estimate with full output: USD {pre['point_transport_full_output_scenario_usd']} for six historical development cases.",
+        "This is a cost proxy, not the realized 24-query verifier preflight. Dictionary compaction is lossless and identical across arms.",
+        "Deterministic canonicalization alone leaves these full graph partitions unchanged. No semantic-verifier effectiveness is claimed before its separately authorized execution.", ""]
+    atomic(root / "development-audit.md", "\n".join(lines).encode())
 
 
 def active_alignment(plan, root):
@@ -351,8 +395,9 @@ def refinement_packet(source, case, cfg, result):
     picked = selection(source / "instances" / case, 5, 5)
     bundle["common"]["original_table"] = picked["fallback"]["prediction"] if picked["fallback"] else None
     rows, indexes, graphs = [], {}, []
-    for group in result["semantic_graphs"]:
-        for graph in group:
+    for t, group in enumerate(result["semantic_graphs"], 1):
+        references = [r for r in result["original_graph_references"] if r["trajectory"] == t]
+        for graph, reference in zip(group, references, strict=True):
             refs = []
             for row in graph["original_rows"]:
                 key = canonical(row)
@@ -360,7 +405,8 @@ def refinement_packet(source, case, cfg, result):
                     indexes[key] = len(rows)
                     rows.append(row)
                 refs.append(indexes[key])
-            graphs.append({"original_signature": graph["original_graph"], "rows": refs})
+            graphs.append({"trajectory": t, "generation": reference["generation"],
+                           "original_signature": graph["original_graph"], "rows": refs})
     bundle["common"]["sampled_graphs"] = graphs
     bundle["common"]["sampled_row_dictionary"] = rows
     bundle["common"]["semantic_classes"] = {kind: {
@@ -385,12 +431,81 @@ def refinement_packet(source, case, cfg, result):
     return bundle
 
 
+def compact_context(common):
+    """Lossless, arm-independent dictionaries for repeated text and JSON subtrees."""
+    strings = Counter()
+    subtrees, subtree_values = Counter(), {}
+    def collect(value):
+        if isinstance(value, (list, dict)):
+            key = canonical(value)
+            if len(key) >= 80:
+                subtrees[key] += 1
+                subtree_values[key] = value
+        if isinstance(value, str):
+            strings[value] += 1
+        elif isinstance(value, list):
+            for entry in value:
+                collect(entry)
+        elif isinstance(value, dict):
+            for key, entry in value.items():
+                strings[key] += 1
+                collect(entry)
+    collect(common)
+    prefix = "$S:"
+    while any(s.startswith(prefix) for s in strings):
+        prefix += ":"
+    lookup = {value: prefix + str(i) for i, value in enumerate(sorted(
+        s for s, n in strings.items() if len(s) >= 24 and n >= 2), 1)}
+    object_prefix = "$O:"
+    while any(s.startswith(object_prefix) for s in strings):
+        object_prefix += ":"
+    objects = {key: object_prefix + str(i) for i, key in enumerate(sorted(k for k, n in subtrees.items() if n >= 2), 1)}
+    def encode(value, skip_reference=False):
+        if isinstance(value, (list, dict)) and not skip_reference:
+            key = canonical(value)
+            if key in objects:
+                return objects[key]
+        if isinstance(value, str):
+            return lookup.get(value, value)
+        if isinstance(value, list):
+            return [encode(v) for v in value]
+        if isinstance(value, dict):
+            return {lookup.get(k, k): encode(v) for k, v in value.items()}
+        return value
+    return {"encoding": "lossless-json-dictionary-v1", "reference_prefix": prefix, "object_prefix": object_prefix,
+            "strings": {ref: value for value, ref in lookup.items()},
+            "objects": {ref: encode(subtree_values[key], True) for key, ref in objects.items()}, "data": encode(common)}, encode
+
+
+def expand_context(packet, field="data"):
+    """Round-trip validation for the exact information sent in compact feedback."""
+    def decode(value):
+        if isinstance(value, str):
+            if value in packet["strings"]:
+                return packet["strings"][value]
+            if value in packet["objects"]:
+                return decode(packet["objects"][value])
+            return value
+        if isinstance(value, list):
+            return [decode(v) for v in value]
+        if isinstance(value, dict):
+            return {packet["strings"].get(k, k): decode(v) for k, v in value.items()}
+        return value
+    return decode(packet[field])
+
+
 def refinement_messages(bundle, arm):
     from .refinement import messages
     incoming = {**bundle, "common": {**bundle["common"]}, "annotations": {"rows": {}, "cells": {}}}
     rendered = messages(incoming, "DR-REFINE-BLIND")
     kind = "structural" if arm == "DR-REFINE-SHANNON" else "semantic"
-    common = {**bundle["common"], "local_uncertainty": None if arm == "DR-REFINE-BLIND" else bundle["annotations"][kind]}
+    common, encode = compact_context(bundle["common"])
+    common["local_uncertainty"] = None if arm == "DR-REFINE-BLIND" else encode(bundle["annotations"][kind])
+    rendered[0]["content"] += (" Archived inputs use a lossless string dictionary. In data and local_uncertainty, "
+        "replace string references in both object keys and values with their strings entries. "
+        "Object references resolve recursively through objects, preserving all rows, values and counts. "
+        "The strings glossary is shared across conditions; it contains no uncertainty scores. "
+        "Return ordinary table column names and values, not dictionary references.")
     # Keep one instruction template and one common packet for all three arms.
     marker = "\nArchived inputs\n"
     rendered[1]["content"] = rendered[1]["content"].split(marker)[0] + marker + canonical(common).decode()
@@ -513,6 +628,13 @@ def refine(plan, root, budget, *, live):
 def final_slots(plan, root):
     from evaluation.aoe_semantic_posthoc.runner import make_slot
     sources = archive_sources(plan, root)
+    archive_live = load(root / "nested/archive.json")["live"]
+    for arm in ARMS:
+        path = root / "refinement" / arm.lower() / "manifest.json"
+        if path.exists():
+            manifest = load(path)
+            if manifest["plan_sha256"] != plan["plan_sha256"] or manifest["live"] != archive_live:
+                raise ValueError("refinement and nested acquisition must share the same frozen plan and live/simulated mode")
     slots, locations = [], {}
     for cohort, _, records in source_records(plan):
         for record in records:
@@ -589,6 +711,52 @@ def judge_phase(plan, root, budget=None, *, live=False):
         cache.close()
 
 
+def association_requests(binding, slots, decisions):
+    from .table_graph import table_to_graph
+    requested = {}
+    upper = 0
+    for slot in slots:
+        if slot["prediction"] is None:
+            continue
+        record = slot["record"]
+        graph = table_to_graph(slot["prediction"], record["task"],
+            [c["name"] for c in record["table_schema"]["columns"]], representation="normalized", query=record["query"])
+        frames = [binding["results"][record["record_id"]]]
+        if slot["arm"] == "DR-UQ":
+            frames += list(binding["robustness"].get(record["record_id"], {}).values())
+        target_items = sum(1 + len(entry["key"]) + sum(len(row) for row in entry["rows"])
+                           for entry in graph["records"].values())
+        for frame in frames:
+            semantic_graph(graph, frame["alignment"], decisions=decisions, target=True, requests=requested)
+            upper += target_items * sum(len(frame["alignment"][kind]["items"]) for kind in ("entities", "records", "values"))
+    return requested, upper
+
+
+def association_preflight(plan, root):
+    from evaluation.aoe_semantic_posthoc.runner import SETTINGS
+    from evaluation.comparison_cache import ComparisonCache, VERIFIER_PROMPT, verifier_schema, validate_equivalence
+    from evaluation.aoe_study.judge import money, usd_reserve
+    binding = active_alignment(plan, root)
+    slots, _ = final_slots(plan, root)
+    path = root / "association"
+    path.mkdir(parents=True, exist_ok=True)
+    decisions = load(path / "decisions.json") if (path / "decisions.json").exists() else {}
+    requested, upper = association_requests(binding, slots, decisions)
+    cache = ComparisonCache(path / "comparisons.sqlite3", plan["plan_sha256"], SETTINGS,
+        "aoe-generated-equivalence-v1", VERIFIER_PROMPT, verifier_schema, validate_equivalence)
+    try:
+        missing = [c for c in requested.values() if cache.get(c) is None]
+        result = {"current_unique_comparisons": len(requested), "cache_hits": len(requested) - len(missing),
+            "current_missing": len(missing), "conditional_comparison_upper": upper,
+            "current_point_transport_two_attempt_reserve_usd": money(2 * len(missing) * usd_reserve(SETTINGS, SETTINGS["max_input_tokens"])),
+            "batch_size": 4, "classes_modified": False, "api_calls": 0,
+            "note": "Additional record/value associations are conditional on preceding entity matches; no sampled frequencies are changed."}
+        save(root / "association-preflight.json", result)
+        return result
+    finally:
+        cache.close()
+
+
 def associate(plan, root, budget):
     from openai import OpenAI
     from llm import API_URLS, live_settings
@@ -614,18 +782,7 @@ def associate(plan, root, budget):
         with OpenAI(api_key=key, base_url=API_URLS["openai"], max_retries=0, timeout=SETTINGS["timeout_seconds"]) as client:
             cache.transport = OpenAITransport(client, key, SETTINGS)
             for kind in ("entity", "record", "cell"):
-                requested = {}
-                for slot in slots:
-                    if slot["prediction"] is None:
-                        continue
-                    record = slot["record"]
-                    graph = table_to_graph(slot["prediction"], record["task"],
-                        [c["name"] for c in record["table_schema"]["columns"]], representation="normalized", query=record["query"])
-                    frames = [binding["results"][record["record_id"]]]
-                    if slot["arm"] == "DR-UQ":
-                        frames += list(binding["robustness"].get(record["record_id"], {}).values())
-                    for frame in frames:
-                        semantic_graph(graph, frame["alignment"], decisions=decisions, target=True, requests=requested)
+                requested, _ = association_requests(binding, slots, decisions)
                 contexts = {k: c for k, c in requested.items() if c["kind"] == kind}
                 for _ in range(2):
                     cache.compare_all(list(contexts.values()), batch_size=4)
@@ -744,7 +901,7 @@ def status(root):
 
 def preflight_report(plan, root):
     result = {"frozen": plan["preflight"], "current": status(root)}
-    for name in ("alignment-preflight.json", "refinement-preflight.json", "judge-preflight.json"):
+    for name in ("alignment-preflight.json", "refinement-preflight.json", "judge-preflight.json", "association-preflight.json"):
         if (root / name).exists():
             result[name] = load(root / name)
     save(root / "preflight.json", result)
@@ -753,8 +910,8 @@ def preflight_report(plan, root):
 
 def safe_output(root):
     allowed = {".campaign", "nested", "verification", "association", "refinement", "judge", "alignments", "report",
-        "historical-alignment.json", "active-alignment.json", "deterministic-alignment.json", "alignment-preflight.json",
-        "refinement-packets.json", "refinement-preflight.json", "judge-preflight.json", "preflight.json"}
+        "historical-alignment.json", "active-alignment.json", "deterministic-alignment.json", "alignment-preflight.json", "development-audit.json", "development-audit.md",
+        "refinement-packets.json", "refinement-preflight.json", "judge-preflight.json", "association-preflight.json", "preflight.json"}
     if root.exists() and any(p.name not in allowed for p in root.iterdir()):
         raise ValueError("use a separate Hard SeSE output root; existing experiments cannot share this campaign")
 
@@ -785,10 +942,14 @@ def write_docs(workspace, plan):
         f"{anchors['refinement_same_input_full_output_and_one_retry_usd']} including one retry.",
         "These are extrapolations. Semantic-class payloads can be larger. A total verifier/judge cost cannot be identified before the candidate and final-table inventories exist.",
         "No live budget is implicitly approved by any estimate. Token counting is also a network call and is only performed inside explicitly authorized live phases.", ""]
+    lines += [f"Nested admission headroom: USD {anchors['nested_concurrent_admission_headroom_usd']}; cautious consumption plus headroom: "
+        f"USD {anchors['nested_cautious_consumption_plus_admission_headroom_usd']}. This is a planning amount, not guaranteed spend or an implicit authorization.",
+        "Shared evidence and frequency tables use reversible JSON dictionaries; references are expanded in tests without dropping information.",
+        "BLIND receives the same frequency and sampling information, so this experiment tests explicit uncertainty feedback, not exclusive access to that information.", ""]
     atomic(workspace / "report.md", "\n".join(lines).encode())
     commands = r'''# Execute from the repository root. No live command below runs without explicit budgets.
 $py = '.\.venv\Scripts\python.exe'
-$prep = 'results/phase2_aoe/hard-sese-preparation-v1'
+$prep = 'results/phase2_aoe/hard-sese-preparation-v4'
 $out = 'results/phase2_aoe/hard-sese-live-v1'
 & $py -B -m pytest -q tests/deepread_uq/test_semantic_entropy.py tests/evaluation/test_final_answer_evaluation.py
 & $py -B -m deepreadUQ.main_UQ sese prepare --workspace $prep
@@ -809,13 +970,14 @@ $out = 'results/phase2_aoe/hard-sese-live-v1'
 # & $py -B -m deepreadUQ.main_UQ sese packets --workspace $prep --output-root $out
 # After refinement, prepare the final-answer-only judge and optional frozen-class association.
 # & $py -B -m deepreadUQ.main_UQ sese judge-preflight --workspace $prep --output-root $out
+# & $py -B -m deepreadUQ.main_UQ sese association-preflight --workspace $prep --output-root $out
 
 # Status and explicit resume preserve costs, cache and unknown reservations.
 # & $py -B -m deepreadUQ.main_UQ sese status --workspace $prep --output-root $out
 # & $py -B -m deepreadUQ.main_UQ sese resume --phase $phase --live --workspace $prep --output-root $out --approve-plan $hash --max-cost-usd $cap --campaign-max-cost-usd $campaign
 # & $py -B -m deepreadUQ.main_UQ sese report --workspace $prep --output-root $out
 '''
-    commands = commands.replace("results/phase2_aoe/hard-sese-preparation-v1", workspace.resolve().as_posix().replace("'", "''"))
+    commands = commands.replace("results/phase2_aoe/hard-sese-preparation-v4", workspace.resolve().as_posix().replace("'", "''"))
     atomic(workspace / "commands.ps1", commands.encode("utf-8-sig"))
 
 
@@ -879,7 +1041,7 @@ judge have disjoint namespaces, inputs, prompts, ledgers and authorization scope
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "offline", "alignment", "packets", "preflight", "run", "resume", "status", "judge-preflight", "report"))
+    parser.add_argument("command", choices=("prepare", "offline", "alignment", "packets", "preflight", "run", "resume", "status", "judge-preflight", "association-preflight", "report"))
     parser.add_argument("--workspace", type=Path, default=DEFAULT)
     parser.add_argument("--output-root", type=Path, default=LIVE)
     parser.add_argument("--phase", choices=PHASES)
@@ -920,14 +1082,18 @@ def main(argv=None):
                 result = status(root)
             elif args.command == "judge-preflight":
                 result = judge_phase(plan, root)
+            elif args.command == "association-preflight":
+                result = association_preflight(plan, root)
             elif args.command == "report":
                 result = report(plan, root)
             else:
                 if not args.phase or args.live == args.simulate:
                     raise ValueError("run/resume requires a phase and exactly one of --live or --simulate")
+                if args.historical and args.phase != "verification":
+                    raise ValueError("historical live/simulated execution is supported only for development equivalence verification")
+                if args.phase != "nested" and not args.historical and load(root / "nested/archive.json")["live"] != args.live:
+                    raise ValueError("live and simulated phases cannot share a nested archive or output root")
                 if args.live:
-                    if args.phase != "nested" and not args.historical and not load(root / "nested/archive.json")["live"]:
-                        raise ValueError("paid phases cannot consume a simulated nested archive")
                     with spending(root, plan, args) as budget:
                         if args.phase == "nested":
                             acquire(plan, args.workspace, root, budget, live=True, phase_budget=args.max_cost_usd)

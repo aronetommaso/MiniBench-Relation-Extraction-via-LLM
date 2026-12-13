@@ -155,6 +155,20 @@ def summary(query_rows, cells, *, replicates=1000):
     return output
 
 
+def same_semantic_value(first, second):
+    # A shared multiset class does not establish equivalence of individual duplicate-row cells.
+    return (isinstance(first, list) and bool(first) and first[0] in {"SEMANTIC_CLASS", "SEMANTIC_ENTITY"}
+            and first == second)
+
+
+def row_transitions(old, new):
+    ambiguous = {edge["gold_row_index"] for resolved in (old, new) for group in resolved["groups"]
+                 if group["ambiguous"] for edge in group["edges"]}
+    a, b = set(old["unmatched"]["gold_witness"]), set(new["unmatched"]["gold_witness"])
+    return {"rows_recovered": sorted((a - b) - ambiguous), "rows_removed": sorted((b - a) - ambiguous),
+            "omitted_rows": sorted(b - ambiguous), "unresolved_alignment_rows": sorted(ambiguous)}
+
+
 def intervention_audit(entries, evaluations, cell_rows, paths):
     """Posthoc credit transitions; inference never receives these reference alignments."""
     from .aoe_semantic_posthoc.protocol import anchored, scored_cells
@@ -187,22 +201,20 @@ def intervention_audit(entries, evaluations, cell_rows, paths):
                 if canonical(first) == canonical(second):
                     unchanged.append(annotation)
                     continue
-                same_class = x.get("semantic_class") is not None and x.get("semantic_class") == y.get("semantic_class")
+                same_class = same_semantic_value(x.get("semantic_class"), y.get("semantic_class"))
                 annotation["equivalent_in_frozen_semantic_map"] = True if same_class else None
                 ca, cb = annotation["before_credit"], annotation["after_credit"]
                 annotation["credit_change"] = cb - ca if ca is not None and cb is not None else None
                 annotation["intervention"] = ("unresolved" if ca is None or cb is None else
                     "corrected" if cb > ca else "new_error" if cb < ca else "equal_credit")
                 changes.append(annotation)
-        omitted_a, omitted_b = set(old["unmatched"]["gold_witness"]), set(new["unmatched"]["gold_witness"])
         output[slot["slot"]] = {"status": "scored", "arm": slot["arm"], "instance": slot["record"]["record_id"],
             "cell_changes": changes, "unchanged_cells": unchanged,
             "corrections": sum(c["intervention"] == "corrected" for c in changes),
             "new_errors": sum(c["intervention"] == "new_error" for c in changes),
             "change_accuracy": mean(c["credit_change"] > 0 for c in changes if c["credit_change"] is not None)
                 if any(c["credit_change"] is not None for c in changes) else None,
-            "rows_recovered": sorted(omitted_a - omitted_b), "rows_removed": sorted(omitted_b - omitted_a),
-            "omitted_rows": sorted(omitted_b), "duplicate_predictions": new["unmatched"]["duplicate_predictions"],
+            **row_transitions(old, new), "duplicate_predictions": new["unmatched"]["duplicate_predictions"],
             "evidence_support": "Citations are validated identifiers, not independently judged entailment.",
             "latency_seconds": sum(c.get("latency_seconds") or 0 for c in outcome.get("calls", []))}
     return output

@@ -1,0 +1,10 @@
+{
+  "schema_version": "pricing-v1",
+  "currency": "USD",
+  "pricing_date": "2026-12-13",
+  "mode": "verified",
+  "profiles": [
+    {"provider": "openai", "model": "gpt-6-luna", "kind": "generation", "source": "https://developers.openai.com/api/docs/pricing", "input_cap": 1050000, "input_rate": "0.10", "cached_input_rate": "0.01", "cache_write_rate": "0.125", "output_rate": "0.50", "output_cap": 128000, "request_caps_billed_output": true, "reasoning_in_output": true, "reported_models": [], "long_context": {"threshold": 272000, "input_rate": "0.20", "cached_input_rate": "0.02", "cache_write_rate": "0.25", "output_rate": "0.75"}},
+    {"provider": "openai", "model": "text-embedding-3-small", "kind": "embedding", "source": "https://developers.openai.com/api/docs/models/text-embedding-3-small", "input_cap": 300000, "input_rate": "0.02", "use_reference_tokens": true, "reported_models": []}
+  ]
+}

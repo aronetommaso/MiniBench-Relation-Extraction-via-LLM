@@ -215,7 +215,7 @@ def run_instance(task, documents, schema, config, store, directory, api_key, emb
                  f"{instance_id}.base", api_key, embedding_key)
         return
 
-    if config["live"]:
+    if config["live"] and not config.get("defer_finalization"):
         slots = {f"{instance_id}.t{i}.g{j}" for i in range(1, config["trajectories"] + 1)
                                    for j in range(1, config["generations"] + 1)
                                    if not (directory / "trajectories" / str(i) / f"sample-{j}.json").exists()
@@ -331,6 +331,8 @@ def run_instance(task, documents, schema, config, store, directory, api_key, emb
             trace.update(trajectory_id=trajectory_id, instance_id=instance_id, frozen=frozen is not None)
             save(trace_path, trace, immutable=True)
 
+        if config.get("defer_finalization"):
+            return
         for j in range(1, config["generations"] + 1):
             path = location / f"sample-{j}.json"
             if path.exists():

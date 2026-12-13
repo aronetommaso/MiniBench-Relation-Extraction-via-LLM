@@ -168,3 +168,31 @@ def test_sensitivity_has_all_16_combinations_and_common_subsets():
     for row in data["records"]:
         assert len(row["indices"]) == row["T"]
         assert all(len(js) == row["N"] for _, js in row["indices"])
+
+
+def test_medical_semantic_verification_is_separate_from_correctness():
+    columns = ["source_doc", "Treatment", "Outcome"]
+    def make(treatment):
+        return table_to_graph({"rows": [{"source_doc": "Case.md", "Treatment": treatment, "Outcome": "Improved"}]},
+                              "medical_0", columns, representation="normalized")
+    groups = [[make("intravenous immunoglobulin")], [make("IV immunoglobulin")]]
+    schema = {"columns": [{"name": c} for c in columns]}
+    before = build_alignment(groups, "Extract treatments and outcomes", schema)
+    decisions = {key: {"verdict": "equivalent", "reason": "Same supported treatment."}
+        for key, context in before["requests"].items() if context["kind"] == "cell" and context["scope"][-1] == "Treatment"}
+    assert decisions
+    result = calculate(groups, "Extract treatments and outcomes", schema, decisions=decisions)
+    assert result["semantic"]["graph"]["u_tot"] == 0
+    assert result["structural"]["graph"]["u_exploration"] == 1
+    assert result["alignment"]["provenance"] == "predictions-query-schema-only"
+
+
+def test_target_exclusion_removes_its_candidate_before_assignment():
+    selected, retained = graph("Only in target", title="Unique source"), graph("Retained", title="Other source")
+    full = calculate([[selected, retained], [retained]], "Extract", SCHEMA)
+    omitted = calculate([[retained], [retained]], "Extract", SCHEMA)
+    assert len(omitted["alignment"]["records"]["items"]) < len(full["alignment"]["records"]["items"])
+    before = fingerprint(omitted)
+    _, mapped = associate_final(selected, omitted)
+    assert all(c["semantic"] is None and c["semantic_rarity"] == 1 for c in mapped.values())
+    assert fingerprint(omitted) == before

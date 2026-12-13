@@ -242,3 +242,57 @@ Preparation publishes a signed `plan.json`, `runtime.json`, `preflight.json`, `r
 The initial recovery admits 25 slots with up to 45 new finalization attempts. Seven provider-blocked prefixes remain excluded. The corrected micro-pilot uses the archived six-instance reference and allows up to 930 generation requests including final retries. Historical cost estimates and contractual reservation bounds are separate fields in the preflight.
 
 The original `(1,1)` prediction remains the primary archived-selection view. `fallback.raw.json` and `fallback.normalized.json` report the first usable sample in trajectory-generation order, including valid empty tables. Integrity checks only report anomalies and preserve every value and row. Original UQ estimators and raw/normalized metrics remain available. No gold or judge verdict is passed to the runtime or selection rule.
+
+## Hard SeSE and final-answer-only evaluation
+
+`python -B -m deepreadUQ.main_UQ sese prepare` freezes a separate 24-query campaign under
+`results/phase2_aoe/hard-sese-preparation-v4`. Its `commands.ps1`, `methodology.md`,
+`instances.json` and `preflight.json` describe the exact execution protocol. Preparation
+and the `offline`, `alignment`, `packets`, `preflight`, `judge-preflight`,
+`association-preflight`, `status` and `report` commands make no API calls.
+
+Hard semantic classes use generated graphs, query and schema only. Complete-link
+clustering rejects unresolved comparisons and concrete conflicts. The original
+Shannon estimator and raw/normalized artifacts remain unchanged. Semantic
+verification and final-answer correctness use separate prompts, caches and ledgers.
+Only selected DR-UQ answers and the three replicas of each refinement arm are
+correctness targets; the 600 nested graph slots are not sent to the correctness judge.
+
+The live phases are `nested`, `verification`, `refinement`, `association`, `judge`.
+Each requires `run --phase ... --live --approve-plan ... --max-cost-usd ...
+--campaign-max-cost-usd ...`. Use `resume` with the same workspace and output root.
+Higher cumulative limits append grants without resetting charges or held reservations.
+No live phase is launched by preparing or sourcing the generated command reference.
+
+## Decisions API and corrected BMS-3 pilot
+
+The separate `decisions` driver prepares the approved Decisions backend, Terra
+reference annotation, preliminary human validation, six-query BMS-1/BMS-3 control,
+24-query BMS-3 acquisition, Responses Batch finalization/refinement, and the
+independent native DeepRead benchmark. It preserves the original estimators and
+earlier campaign artifacts. Standard STOP remains available; `adaptive_stop` is off.
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+$prep = 'results/phase2_aoe/decisions-bms3-preparation-v3'
+& $py -B -m deepreadUQ.main_UQ decisions prepare --workspace $prep
+& $py -B -m deepreadUQ.main_UQ decisions preflight --workspace $prep
+& $py -B -m deepreadUQ.main_UQ decisions simulate-all --workspace $prep --output-root results/phase2_aoe/decisions-bms3-simulation-v3
+```
+
+Read `methodology.md`, `report.md`, `preflight.json`, `instances.json` and
+`commands.ps1` in the preparation folder. All live commands are commented out in
+the command reference and require explicit phase and cumulative campaign ceilings.
+Each asynchronous Batch phase uses `resume` to collect outputs and submit only
+missing work. Unknown deliveries retain reservations and are never silently resent.
+
+The 270 Terra equivalence annotations use Responses Batch, reasoning low and compact
+structured output. Unreviewed labels remain synthetic/provisional. The initial human
+audit has 48 cases; extended templates and stricter definitive freeze gates are
+separate. Use `decisions audit --reviews <path>` offline to update validation after
+human review. A simulation cannot authorize the live pilot.
+
+`evaluation.decisions.backends.make_backend` selects `decisions`, `responses` or
+`offline_fixture` for separate ablations. Primary-backend changes require a new
+frozen plan. Decisions probabilities authorize conservative merges or select fixed
+semantic grades; they do not replace nested empirical frequencies or official F1.

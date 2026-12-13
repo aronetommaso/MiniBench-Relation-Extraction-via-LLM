@@ -138,3 +138,46 @@ def test_partial_batch_retry_does_not_repeat_valid_points(tmp_path):
     assert sorted(r[0] for r in rows) == [1, 1, 1, 2]
     assert all(cache.get(c) is not None for c in contexts)
     cache.close()
+
+
+def test_compact_feedback_round_trip_and_blind_dictionary_independence():
+    from deepreadUQ.sese_pilot import compact_context, expand_context
+    row = {"a long descriptive column name": "A long clinical statement describing an observed treatment and outcome."}
+    common = {"rows": [row, row, row], "evidence": [row, row], "$S:literal": "$O:literal"}
+    packet, encode = compact_context(common)
+    assert expand_context(packet) == common
+    packet["local_uncertainty"] = encode({"cell": {"u_tot": .75, "description": row}})
+    assert expand_context(packet, "local_uncertainty")["cell"]["description"] == row
+    assert not any("u_tot" in s for s in packet["strings"].values())
+    assert packet["objects"]
+
+
+def test_duplicate_row_multisets_do_not_establish_cell_equivalence():
+    from evaluation.aoe_final_answer import same_semantic_value
+    multi = ["ROW_MULTIPLICITY", [[["SEMANTIC_CLASS", "A"], 1], [["SEMANTIC_CLASS", "B"], 1]]]
+    assert not same_semantic_value(multi, multi)
+    assert not same_semantic_value(None, None)
+    assert same_semantic_value(["SEMANTIC_CLASS", "A"], ["SEMANTIC_CLASS", "A"])
+
+
+@pytest.mark.parametrize("archive_live,mode,historical", [(True, "--simulate", False),
+    (False, "--live", False), (False, "--live", True), (True, "--simulate", True)])
+def test_cli_rejects_mixed_modes_before_dispatch(tmp_path, monkeypatch, archive_live, mode, historical):
+    from deepreadUQ import sese_pilot
+    monkeypatch.setattr(sese_pilot, "verify", lambda workspace: {})
+    monkeypatch.setattr(sese_pilot, "load", lambda path: {"live": archive_live})
+    args = ["run", "--phase", "refinement", mode, "--workspace", str(tmp_path / "prep"), "--output-root", str(tmp_path / "out")]
+    if historical:
+        args.append("--historical")
+    with pytest.raises(SystemExit) as exc:
+        sese_pilot.main(args)
+    assert exc.value.code == 2
+
+
+def test_ambiguous_matching_is_not_reported_as_row_recovery_or_loss():
+    from evaluation.aoe_final_answer import row_transitions
+    old = {"unmatched": {"gold_witness": [0, 1]},
+           "groups": [{"ambiguous": True, "edges": [{"gold_row_index": 0}]}]}
+    new = {"unmatched": {"gold_witness": [2]}, "groups": []}
+    changes = row_transitions(old, new)
+    assert changes == {"rows_recovered": [1], "rows_removed": [2], "omitted_rows": [2], "unresolved_alignment_rows": [0]}

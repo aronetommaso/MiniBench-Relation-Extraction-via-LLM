@@ -207,9 +207,11 @@ def cluster(items, query, schema, config, decisions):
         if verdict is None:
             requested[key] = context
             decision = decisions.get(key)
-            verdict = decision.get("verdict") if decision else None
+            verdict = operational_verdict(decision)
             basis = "semantic_verifier" if decision else "unresolved"
-        resolved[left, right] = {"verdict": verdict, "basis": basis, "comparison_id": key}
+        resolved[left, right] = {"verdict": verdict, "basis": basis, "comparison_id": key,
+            **({"model_verdict": decision.get("verdict"), "verification_status": decision.get("verification_status")}
+               if basis == "semantic_verifier" and decision and decision.get("backend") == "decisions" else {})}
 
     def equivalent(a, b):
         direct, basis = relation(items[a], items[b], config)
@@ -244,6 +246,8 @@ def cluster(items, query, schema, config, decisions):
             "decisions": [{"pair": list(pair), **d} for pair, d in sorted(resolved.items())],
             "diagnostics": {"items": len(items), "classes": len(classes), "candidate_pairs": len(pairs),
                             "unresolved_pairs": sum(d["verdict"] is None for d in resolved.values()),
+                            "confidence_rejections": sum(d.get("verification_status") == "insufficient_verification" for d in resolved.values()),
+                            "technical_unresolved": sum(d.get("verification_status") == "technical_unresolved" for d in resolved.values()),
                             "nontransitive_or_conflicting_equivalences": split_equivalences}}
 
 
@@ -319,7 +323,7 @@ def frozen_assignment(value, scope, kind, alignment, query, schema, config, deci
     target = item(kind, value, scope)
     if target["id"] in alignment["mapping"]:
         return alignment["mapping"][target["id"]], "observed"
-    matches = []
+    matches, unresolved = [], set()
     for key, cls in sorted(alignment["classes"].items()):
         if cls["scope"] != scope:
             continue
@@ -335,7 +339,10 @@ def frozen_assignment(value, scope, kind, alignment, query, schema, config, deci
                 comparison = fingerprint([VERSION, context])
                 if candidate and requests is not None:
                     requests[comparison] = context
-                verdict = decisions.get(comparison, {}).get("verdict") if candidate else None
+                decision = decisions.get(comparison) if candidate else None
+                verdict = operational_verdict(decision)
+                if candidate and verdict is None:
+                    unresolved.add((decision or {}).get("verification_status", "technical_unresolved"))
             if verdict != "equivalent":
                 accepted = False
                 break
@@ -343,7 +350,20 @@ def frozen_assignment(value, scope, kind, alignment, query, schema, config, deci
             matches.append(key)
     if len(matches) == 1:
         return matches[0], "assigned_frozen"
-    return None, "ambiguous" if matches else "unseen"
+    if matches:
+        return None, "ambiguous"
+    if unresolved:
+        return None, "technical_unresolved" if "technical_unresolved" in unresolved else "insufficient_verification"
+    return None, "unseen"
+
+
+def operational_verdict(decision):
+    if not decision:
+        return None
+    verdict = decision.get("verdict")
+    if decision.get("backend") == "decisions" and verdict == "equivalent" and not decision.get("merge_authorized"):
+        return None  # Confidence rejection is not a semantic distinct verdict.
+    return verdict
 
 
 def semantic_graph(graph, alignment, *, decisions=None, target=False, requests=None):

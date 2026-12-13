@@ -86,9 +86,9 @@ def configuration(path, condition=None):
     if config.get("runtime_protocol", "legacy") not in {"legacy", "reliability-v1"}:
         raise ValueError("unsupported runtime protocol")
     if enabled(config):
-        if condition not in {"DR-UQ", "DR-REPLAY"} or any(config[k] for k in (
+        if condition not in {"DR-UQ", "DR-REPLAY", "BMS-3"} or any(config[k] for k in (
                 "online_uq", "intermediate_kg", "adaptive_stop", "discovery", "diversity")):
-            raise ValueError("reliability-v1 requires the isolated DR-UQ or DR-REPLAY runtime")
+            raise ValueError("reliability-v1 requires isolated DR-UQ, DR-REPLAY or BMS-3 without adaptive STOP or KG")
         config.setdefault("max_policy_output_tokens", 4096)
         config.setdefault("max_final_output_tokens", 8192)
     if condition == "DR-BASE" and config["base_match_action_budget"]:
@@ -350,7 +350,9 @@ def run(args):
                 "deepread_revision": DEEPREAD_REVISION, "prompt_version": PROMPT_VERSION, "graph_version": GRAPH_VERSION,
                 "normalization_version": NORMALIZATION_VERSION,
                 "sampling": {"provider_default_decoding": True, "seed_control": False, "selection": [1, 1]}}
-    if enabled(config) and (root / "manifest.json").exists():
+    if getattr(args, "defer_finalization", False):
+        manifest["execution_protocol"] = "exploration-only/responses-batch-finals-v1"
+    if (enabled(config) or getattr(args, "cumulative_resume", False)) and (root / "manifest.json").exists():
         if not getattr(args, "resume", False):
             raise ValueError("reliability executions require explicit --resume")
         existing = load(root / "manifest.json")
@@ -358,7 +360,7 @@ def run(args):
         if amount(authorized or "0") < max([amount(existing["max_cost_usd"] or "0"), *map(amount, approvals)]):
             raise ValueError("resume requires the same or higher cumulative phase budget")
         manifest["max_cost_usd"] = existing["max_cost_usd"]
-    elif enabled(config) and getattr(args, "resume", False):
+    elif (enabled(config) or getattr(args, "cumulative_resume", False)) and getattr(args, "resume", False):
         raise ValueError("cannot resume a missing reliability execution")
     if config["online_uq"]:
         manifest["checkpoint_protocol"] = "aoe-current-state-feedback-v2"
@@ -374,11 +376,11 @@ def run(args):
             ceiling = str(min(amount(ceiling), amount(effective)))
         if live:
             limits["max_cost_usd"] = ceiling
-        if live and enabled(config) and not (root / "manifest.json").exists() and amount(ceiling) < amount(
+        if live and enabled(config) and not getattr(args, "defer_finalization", False) and not (root / "manifest.json").exists() and amount(ceiling) < amount(
                 estimate["finalization_and_concurrent_policy_headroom_per_instance_usd"]):
             raise ValueError("phase or remaining campaign budget cannot cover the declared concurrent finalization reserves")
         ledger = FinalizationLedger(limits, prices, deadline=perf_counter() + config["campaign_timeout_seconds"])
-        if live and config["condition"] != "DR-BASE":
+        if live and config["condition"] != "DR-BASE" and not getattr(args, "defer_finalization", False):
             ledger.final_reservation = amount(estimate["finalization_headroom_per_instance_usd"]) / (
                 config["trajectories"] * config["generations"] * (2 if enabled(config) else 1))
 
@@ -388,7 +390,7 @@ def run(args):
             save(root / "authorizations" / f"{fingerprint(approval)}.json", approval, immutable=True)
         save(root / "preflight.json", estimate, immutable=True)
         summaries, raw_evaluations, normalized_evaluations = [], [], []
-        runtime = {**config, "live": live}
+        runtime = {**config, "live": live, "defer_finalization": bool(getattr(args, "defer_finalization", False))}
         if cache_mode == "cold_run_local":
             runtime["embedding_cache_dir"] = root / "embedding-cache"
         for record in records:
@@ -396,6 +398,9 @@ def run(args):
             task, documents = prepare_input("aoe", record, AOE)
             store.start_instance()
             run_instance(task, documents, record["task"], runtime, store, directory, api_key, vector_key)
+            if runtime["defer_finalization"]:
+                summaries.append({"instance_id": record["record_id"], "finalization": "deferred-to-responses-batch"})
+                continue
             sampling, results = instance_results(directory, record, config_eval, config["trajectories"], config["generations"],
                                                  with_fallback=enabled(config))
             publish_instance(directory, results)
@@ -425,6 +430,11 @@ def run(args):
             normalized_evaluations.append(results["normalized"]["evaluation"])
         resources = store.resources()
         save(root / "resources.json", resources)
+        if runtime["defer_finalization"]:
+            result = {"experiment_id": experiment_id, "path": str(root), "live": live, "instances": summaries,
+                      "resources": resources, "finalization": "deferred-to-responses-batch"}
+            save(root / "exploration-summary.json", result)
+            return result
         if config["condition"] != "DR-BASE":
             for record in records:
                 path = root / "instances" / record["record_id"]
@@ -605,6 +615,8 @@ def parser():
     recovery.add_argument("--campaign-plan", type=Path)
     sese = commands.add_parser("sese", help="Hard SeSE and final-answer-only pilot commands.")
     sese.add_argument("arguments", nargs=argparse.REMAINDER)
+    decisions = commands.add_parser("decisions", help="Decisions calibration and isolated BMS pilot.")
+    decisions.add_argument("arguments", nargs=argparse.REMAINDER)
     reliability = commands.add_parser("reliability", help="Prepare, run and audit the isolated runtime reliability study.")
     reliability.add_argument("action", choices=("prepare", "preflight", "run", "resume", "status", "analyze", "semantic-preflight"))
     reliability.add_argument("--workspace", type=Path, default=OUTPUT / "runtime-reliability-preparation-v2")
@@ -622,7 +634,11 @@ def main(argv=None):
     cli = parser()
     args = cli.parse_args(argv)
     try:
-        if args.command == "sese":
+        if args.command == "decisions":
+            from .decisions_pilot import main as decisions_main
+            decisions_main(args.arguments)
+            return 0
+        elif args.command == "sese":
             from .sese_pilot import main as sese_main
             result = sese_main(args.arguments)
             return 0

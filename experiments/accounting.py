@@ -46,6 +46,14 @@ def pricing_table(config, *, live=False):
         if row["kind"] == "generation":
             fields |= {"output_cap", "request_caps_billed_output", "cached_input_rate", "cache_write_rate", "output_rate",
                        "reasoning_in_output"}
+            if "long_context" in row:
+                fields.add("long_context")
+                band = row["long_context"]
+                if (not isinstance(band, dict) or set(band) != {"threshold", "input_rate", "cached_input_rate", "cache_write_rate", "output_rate"}
+                        or type(band["threshold"]) is not int or band["threshold"] <= 0):
+                    raise ValueError("invalid long-context price band")
+                for key in ("input_rate", "cached_input_rate", "cache_write_rate", "output_rate"):
+                    amount(band[key])
         if (set(row) != fields or row["kind"] not in {"generation", "embedding"}
                 or not isinstance(row["model"], str) or not row["model"]
                 or row["provider"] not in ({"openai"} if row["kind"] == "embedding" else {"openai", "gemini"})
@@ -85,6 +93,9 @@ def cost(profile, usage):
     inputs = token(usage, "input_tokens")
     if inputs is None:
         return None
+    band = profile.get("long_context")
+    if band and inputs > band["threshold"]:
+        profile = {**profile, **{k: v for k, v in band.items() if k != "threshold"}}
     standard = amount(profile["input_rate"])
     if profile["kind"] == "embedding":
         return inputs * standard / MILLION
@@ -159,12 +170,14 @@ class Ledger:
         rate = amount(profile["input_rate"])
         reservation = input_cap * rate
         if kind == "generation":
-            rate = max(rate, amount(profile["cached_input_rate"]), amount(profile["cache_write_rate"]))
+            band = profile.get("long_context", {})
+            rate = max(rate, amount(profile["cached_input_rate"]), amount(profile["cache_write_rate"]),
+                       *(amount(v) for k, v in band.items() if k.endswith("_rate") and k != "output_rate"))
             output_cap = profile["output_cap"]
             requested_cap = payload.get("max_output_tokens", payload.get("max_tokens"))
             if profile["request_caps_billed_output"] and type(requested_cap) is int and requested_cap > 0:
                 output_cap = min(output_cap, requested_cap)
-            reservation = input_cap * rate + output_cap * amount(profile["output_rate"])
+            reservation = input_cap * rate + output_cap * max(amount(profile["output_rate"]), amount(band.get("output_rate", "0")))
         reservation /= MILLION
         if self.remaining() is None or reservation > self.remaining():
             raise CampaignStop("campaign_cost_limit", "remaining budget cannot cover the required reservation")
