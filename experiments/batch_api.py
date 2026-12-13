@@ -15,22 +15,49 @@ RATES = {"gpt-6-luna": {"input": ".05", "read": ".005", "write": ".0625", "outpu
          "gpt-6.1-terra": {"input": ".50", "read": ".025", "write": ".625", "output": "2.50"}}
 
 
+def cache_subsets(usage):
+    """Missing cache subsets retain the highest possible input tariff."""
+    n = usage.get("input_tokens")
+    details = usage.get("input_tokens_details") or {}
+    if type(n) is not int or n < 0 or not isinstance(details, dict):
+        raise ValueError("usage.input_tokens/input_tokens_details invalid")
+    read, write = details.get("cached_tokens"), details.get("cache_write_tokens")
+    for name, value in (("cached_tokens", read), ("cache_write_tokens", write)):
+        if value is not None and (type(value) is not int or value < 0):
+            raise ValueError(f"usage.input_tokens_details.{name} invalid")
+    if (read or 0) + (write or 0) > n:
+        raise ValueError("cache subsets exceed input_tokens")
+    # Unknown writes may include every token not explicitly read from cache.
+    return n, read or 0, write if write is not None else n - (read or 0)
+
+
 def charge(body, usage=None, *, input_bound=None):
     rates = RATES[body["model"]]
     n = usage.get("input_tokens") if usage else input_bound
     if type(n) is not int or n < 0 or n > 1050000:
         raise ValueError("a provider-counted input bound is required")
     long = n > 272000
+    write_rate = Decimal(rates['write'])
+    # Terra 12-hour writes cost twice the 30-minute rate. Unknown retention
+    # retains that upper bound; the raw usage is never filled with invented zeros.
+    if body['model'] == 'gpt-6.1-terra':
+        write_rate *= 2
     if usage is None:
-        value = n * max(Decimal(rates[k]) for k in ("input", "read", "write")) * (2 if long else 1)
+        value = n * max(Decimal(rates['input']), write_rate) * (2 if long else 1)
         value += body["max_output_tokens"] * Decimal(rates["output"]) * (Decimal("1.5") if long else 1)
     else:
         out = usage.get("output_tokens")
-        details = usage.get("input_tokens_details") or {}
-        read, write = details.get("cached_tokens"), details.get("cache_write_tokens")
-        if any(type(x) is not int or x < 0 for x in (out, read, write)) or read+write > n or out > body["max_output_tokens"]:
-            raise ValueError("invalid Batch billing usage")
-        value = ((n-read-write)*Decimal(rates["input"]) + read*Decimal(rates["read"]) + write*Decimal(rates["write"]))*(2 if long else 1)
+        _, read, write = cache_subsets(usage)
+        if type(out) is not int or out < 0 or out > body["max_output_tokens"]:
+            raise ValueError("usage.output_tokens outside requested cap")
+        details = (usage.get('input_tokens_details') or {}).get('cache_write_tokens_details') or {}
+        short, extended = details.get('ttl_30m_tokens'), details.get('ttl_12h_tokens')
+        write_cost = write * write_rate
+        if body['model']=='gpt-6.1-terra' and type(short) is int and type(extended) is int:
+            if min(short,extended)<0 or short+extended>write:
+                raise ValueError('cache retention subsets exceed cache_write_tokens')
+            write_cost -= short * Decimal(rates['write'])
+        value = ((n-read-write)*Decimal(rates["input"]) + read*Decimal(rates["read"]) + write_cost)*(2 if long else 1)
         value += out*Decimal(rates["output"])*(Decimal("1.5") if long else 1)
     return int((value*1000).to_integral_value(rounding=ROUND_CEILING))
 
@@ -40,8 +67,9 @@ class SDKTransport:
         self.client = client
 
     def count_input(self, body):
-        from evaluation.aoe_study.judge import count_payload
-        return self.client.responses.input_tokens.count(**count_payload(body)).input_tokens
+        fields = ("model", "input", "instructions", "text", "reasoning", "truncation")
+        payload = {name: body[name] for name in fields if name in body}
+        return self.client.responses.input_tokens.count(**payload).input_tokens
 
     def upload(self, data):
         return self.client.files.create(file=("requests.jsonl", BytesIO(data)), purpose="batch").id
@@ -115,8 +143,11 @@ class BatchQueue:
                     try:
                         n = self.transport.count_input(body)
                     except Exception as exc:
-                        self.ledger.finish(count_key, "count", "delivery_unknown", {"error": type(exc).__name__}, 0)
-                        raise ValueError("input count unresolved; no generation was submitted") from exc
+                        from llm import safe_error
+                        diagnostic={'error':type(exc).__name__,'status_code':getattr(exc,'status_code',None),
+                            'request_id':getattr(exc,'request_id',None),'message':safe_error(str(exc),None)}
+                        self.ledger.finish(count_key, "count", "delivery_unknown", diagnostic, 0)
+                        raise ValueError(f"input count {count_key} unresolved: {diagnostic['message']}; no generation was submitted") from exc
                     self.ledger.finish(count_key, "count", "completed", {"input_tokens": n}, 0, 0)
                     row = self.ledger.get(count_key, "count")
                 if row["state"] != "completed":
@@ -127,7 +158,8 @@ class BatchQueue:
                     self.ledger.finish(item["slot"],"response-batch","rejected",
                         {"status":"input_limit","input_tokens":n,"max_input_tokens":item.get("max_input_tokens",120000)},0,0)
                     continue
-                reserve = 0 if self.simulated else charge(body, input_bound=n)
+                # Token counting is preliminary, not a byte-exact billing guarantee.
+                reserve = 0 if self.simulated else charge(body, input_bound=min(1050000, n + max(32, (n + 99)//100)))
                 if reserve > funds:
                     break
                 selected.append({**item, "input_bound": n, "reservation": reserve})
@@ -170,7 +202,9 @@ class BatchQueue:
         try:
             response = self.transport.create(job["file_id"])
         except Exception as exc:
-            job.update(state="submission_unknown", error=type(exc).__name__)
+            from llm import safe_error
+            job.update(state="submission_unknown", error=type(exc).__name__,status_code=getattr(exc,'status_code',None),
+                request_id=getattr(exc,'request_id',None),message=safe_error(str(exc),None))
             save(path, job)
             return
         job.update(batch_id=response["id"], state=response["status"], provider=response)
@@ -188,6 +222,7 @@ class BatchQueue:
                 continue
             response = self.transport.retrieve(job["batch_id"])
             job.update(state=response["status"], provider=response)
+            save(path, job)
             if response["status"] not in {"completed", "expired", "cancelled", "failed"}:
                 save(path, job)
                 continue
@@ -209,20 +244,24 @@ class BatchQueue:
                 raise ValueError("duplicate or foreign Batch result identifiers; reservations retained")
             for slot, item in by_slot.items():
                 row = self.ledger.get(slot, "response-batch")
+                if row['state']=='provider_mismatch':
+                    raise ValueError(f'Batch {job["batch_id"]} slot {slot}: unresolved provider_mismatch; use explicit saved-receipt reconciliation')
                 if row["state"] != "dispatch_intent":
                     continue
                 line = next((v for v in lines if v.get("custom_id") == slot), None)
                 body = ((line or {}).get("response") or {}).get("body")
                 if body and body.get("usage"):
                     try:
-                        if line["response"].get("status_code")!=200 or body.get("model") != item["body"]["model"] or body["usage"]["input_tokens"] > item["input_bound"]:
-                            raise ValueError("provider mismatch")
+                        if line["response"].get("status_code")!=200:
+                            raise ValueError(f"HTTP status {line['response'].get('status_code')}")
+                        if body.get("model") != item["body"]["model"]:
+                            raise ValueError(f"model mismatch: requested {item['body']['model']}, returned {body.get('model')}")
                         spent = 0 if self.simulated else charge(item["body"], body["usage"])
                         if spent > item["reservation"]:
-                            raise ValueError("billing envelope exceeded")
-                    except (ValueError, KeyError, TypeError):
+                            raise ValueError(f"billing envelope exceeded: spent {spent}, reserved {item['reservation']} nanodollars")
+                    except (ValueError, KeyError, TypeError) as exc:
                         self.ledger.finish(slot, "response-batch", "provider_mismatch", line, 0)
-                        raise ValueError("Batch provider usage mismatch; reservations retained")
+                        raise ValueError(f"Batch {job['batch_id']} slot {slot}: {exc}; reservations retained") from exc
                     self.ledger.finish(slot, "response-batch", "completed", {**body,"batch_id":job["batch_id"],
                         "batch_custom_id":slot,"batch_request_id":line["response"].get("request_id")}, 0, spent)
                 elif line and (line.get("response") or {}).get("status_code") == 400:
@@ -232,6 +271,42 @@ class BatchQueue:
                     self.ledger.finish(slot, "response-batch", "delivery_unknown", line or response, 0)
             job["state"] = "collected"
             save(path, job)
+
+
+    def reconcile_saved(self):
+        """Explicit offline recovery using immutable provider envelopes, no dispatch."""
+        lines = [strict_json(line) for p in (self.root/'receipts').glob('*.jsonl')
+                 for line in p.read_bytes().splitlines() if line.strip()]
+        recovered = []
+        for path in (self.root/'jobs').glob('*.json'):
+            job = strict_json(path.read_bytes())
+            for item in job['items']:
+                row = self.ledger.get(item['slot'], 'response-batch')
+                if not row or row['state'] not in {'provider_mismatch', 'dispatch_intent'}:
+                    continue
+                matches = [line for line in lines if line.get('custom_id') == item['slot']]
+                if len(matches) != 1:
+                    raise ValueError('saved recovery requires exactly one envelope per slot')
+                line = matches[0]; response = line.get('response') or {}; body = response.get('body') or {}
+                if (response.get('status_code') != 200 or body.get('model') != item['body']['model']
+                    or strict_json(row['request']) != item['body']):
+                    raise ValueError('saved receipt identity/request mismatch')
+                spent = charge(item['body'], body['usage'])
+                if spent > row['reserved']:
+                    raise ValueError('saved receipt exceeds retained reservation; explicit economic review required')
+                record = {'slot': item['slot'], 'before_state': row['state'], 'reserved_nanodollars': row['reserved'],
+                          'spent_nanodollars': spent, 'preliminary_input': item['input_bound'],
+                          'actual_usage': body['usage'], 'raw_envelope_sha256': fingerprint(line)}
+                save(self.root/'reconciliation'/f"{item['slot']}.json", record, immutable=True)
+                with self.ledger.db:
+                    self.ledger.db.execute("UPDATE attempts SET state='dispatch_intent' WHERE key=? AND stage='response-batch'", (item['slot'],))
+                    self.ledger.finish(item['slot'], 'response-batch', 'completed',
+                        {**body, 'batch_id': job['batch_id'], 'batch_custom_id': item['slot'],
+                         'batch_request_id': response.get('request_id')}, row['elapsed'] or 0, spent)
+                recovered.append(record)
+            if all(self.ledger.get(i['slot'], 'response-batch')['state'] in {'completed','rejected','invalid_response'} for i in job['items']):
+                job['state'] = 'collected'; save(path, job)
+        return recovered
 
 
 class FixtureBatchTransport:

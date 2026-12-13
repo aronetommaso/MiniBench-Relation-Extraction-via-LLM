@@ -209,7 +209,7 @@ def test_smoke_receipts_reused_without_extra_paid_slots_or_audit_exposure(tmp_pa
     cache.close()
 
 
-def test_smoke_fails_closed_when_true_usage_contract_is_missing_cache_fields(tmp_path,monkeypatch):
+def test_smoke_accepts_optional_cache_fields_with_conservative_billing(tmp_path,monkeypatch):
     from deepreadUQ.decisions_pilot import provider_smoke
     from experiments.batch_api import FixtureBatchTransport
     prep=tmp_path/"prep";root=tmp_path/"run";plan,*_=smoke_fixture(prep)
@@ -220,7 +220,7 @@ def test_smoke_fails_closed_when_true_usage_contract_is_missing_cache_fields(tmp
         return b"\n".join(canonical(r) for r in rows)
     monkeypatch.setattr(FixtureBatchTransport,"content",missing)
     result=provider_smoke(plan,prep,root,None,live=False)
-    assert not result["complete"] and not (root/"provider-smoke/completion.json").exists()
+    assert result["complete"]
     assert list((root/"provider-smoke/responses/receipts").glob("*.jsonl"))
 
 

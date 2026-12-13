@@ -16,11 +16,10 @@ PRICES = {"date": "2026-12-13", "source": "https://developers.openai.com/api/doc
 
 
 def input_cost(usage, rates=PRICES):
-    n = usage.get("input_tokens")
-    details = usage.get("input_tokens_details") or {}
-    read, write = details.get("cached_tokens"), details.get("cache_write_tokens")
-    if any(type(v) is not int or v < 0 for v in (n, read, write)) or read + write > n:
-        raise ValueError("invalid or missing billed cache token subsets")
+    from experiments.batch_api import cache_subsets
+    n, read, write = cache_subsets(usage)
+    if n > rates['billing_input_upper']:
+        raise ValueError('usage.input_tokens exceeds model billing bound')
     multiplier = Decimal(rates["region_multiplier"]) * (Decimal(rates["long_input_multiplier"])
         if n > rates["long_context_threshold"] else 1)
     cost = ((n-read-write)*Decimal(rates["input"]) + read*Decimal(rates["read"]) + write*Decimal(rates["write"]))
@@ -198,9 +197,9 @@ class DecisionCache:
             spent = 0 if raw.get("simulated") and isinstance(self.transport, FixtureTransport) else input_cost(raw["usage"])
             if spent > reserve:
                 raise ValueError("usage exceeded reservation")
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError) as exc:
             self.ledger.finish(request, "decisions", "provider_mismatch", raw, perf_counter()-started)
-            raise ValueError("Decisions provider identity/usage mismatch; reservations retained")
+            raise ValueError(f"Decisions request {request}: {exc}; reservations retained") from exc
         returned=raw.get("answers")
         returned=returned if isinstance(returned,list) else []
         named=[a for a in returned if isinstance(a,dict) and isinstance(a.get("name"),str)]

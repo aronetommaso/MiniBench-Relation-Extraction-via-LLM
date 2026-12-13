@@ -19,8 +19,8 @@ from .sampling import graph_path, save_sample, synthetic_table, get_client, resp
 from .reliability import selection
 
 VERSION = "aoe-decisions-bms3-v2"
-DEFAULT = OUTPUT / "decisions-bms3-preparation-v6"
-LIVE = OUTPUT / "decisions-bms3-live-v3"
+DEFAULT = OUTPUT / "decisions-bms3-preparation-v8"
+LIVE = OUTPUT / "decisions-bms3-live-v5"
 PHASES = ("provider-smoke", "annotations", "validation-verifier", "validation-judge", "validation-packing", "validation-tables",
           "bms1-development", "bms3-development", "bms3-comparison", "development-comparison", "nested-finalization", "verification",
           "association", "refinement", "judge", "deepread-benchmark")
@@ -50,6 +50,7 @@ def prepare(workspace):
         "evaluation_config": previous["evaluator"], "pricing": load(ROOT / config["pricing"]), "code": implementation(),
         "workspace": str(workspace.resolve()), "backend": "decisions", "responses_backend_available": True,
         "historical_nested_reuse": True,
+        "historical_archive_inventory": load(OUTPUT/'hard-sese-preparation-v5/preflight.json')['nested'],
         "disabled_phases": ["bms1-development", "bms3-development", "bms3-comparison", "development-comparison", "nested-finalization", "deepread-benchmark"],
         "cohort_note": "18 comparison instances were previously inspected; not a new held-out test set",
         "threshold": .95, "bootstrap_replicates": 1000, "seed": 42, "refinement_replicates": 3,
@@ -260,11 +261,16 @@ def provider_smoke(plan,workspace,root,budget,*,live):
         and list((root/"provider-smoke/responses/receipts").glob("*.jsonl"))),"verifier_decisions":False,"judge_decisions":False}
     observed={}
     def usage_fields(name,usage):
+        from experiments.batch_api import cache_subsets
         detail=usage.get("input_tokens_details") or {}
         fields={"input_tokens":usage.get("input_tokens"),"output_tokens":usage.get("output_tokens"),
             "cached_tokens":detail.get("cached_tokens"),"cache_write_tokens":detail.get("cache_write_tokens")}
         observed[name]=fields
-        return all(type(v)is int and v>=0 for v in fields.values()) and fields["cached_tokens"]+fields["cache_write_tokens"]<=fields["input_tokens"]
+        try:
+            cache_subsets(usage)
+            return True
+        except ValueError:
+            return False
     checks["responses_batch"]=checks["responses_batch"] and usage_fields("responses_batch",(receipt or {}).get("usage",{}))
     if checks["responses_batch"]:
         for role,context,purpose,namespace in (
@@ -315,6 +321,62 @@ def sources(root):
             "comparison": OUTPUT / "expanded-refinement-live-v1/nested-expanded-v1"}
 
 
+def recover_smoke(plan, workspace, root, source):
+    """Copy and reconcile existing smoke receipts; preserve the original campaign."""
+    import shutil
+    from experiments.batch_api import BatchQueue
+    from evaluation.aoe_study.judge import Ledger
+    source = source.resolve()
+    if root == source or root in source.parents or source in root.parents:
+        raise ValueError('recovery requires a separate campaign directory')
+    report_path = root/'recovered-smoke.json'
+    if report_path.exists():
+        return load(report_path)
+    # No Decisions dispatch may have occurred: do not migrate blind audit exposures.
+    for path in source.glob('provider-smoke/*/comparisons.sqlite3'):
+        with Ledger(path, read_only=True) as db:
+            if db.db.execute("SELECT 1 FROM attempts WHERE stage='decisions'").fetchone():
+                raise ValueError('source has Decisions exposures; explicit audit migration needed')
+    src = source/'provider-smoke/responses'
+    dst = root/'provider-smoke/responses'
+    if dst.exists():
+        raise ValueError('destination smoke exists; inspect before recovery')
+    expected = load(workspace/'human-audit-template.json')
+    if canonical(load(source/'human-audit-assignment.json')) != canonical(expected):
+        raise ValueError('frozen blind audit assignment differs')
+    freeze_blind_assignment(plan,workspace,root)
+    dst.mkdir(parents=True)
+    for name in ('jobs','receipts'):
+        shutil.copytree(src/name,dst/name)
+    with Ledger(src/'comparisons.sqlite3',read_only=True) as original:
+        import sqlite3
+        target = sqlite3.connect(dst/'comparisons.sqlite3')
+        original.db.backup(target); target.close()
+    # Validate that the imported paid request is exactly the planned smoke case.
+    from evaluation.decisions.adapters import annotation_request
+    spec=load(workspace/'smoke.json')
+    case=next(c for c in load(workspace/'equivalence-pack.json')['cases'] if c['case_id']==spec['annotation_case'])
+    expected_body=annotation_request(case['context'])
+    queue=BatchQueue(dst,plan['plan_sha256'])
+    try:
+        rows=list(queue.ledger.db.execute("SELECT * FROM attempts WHERE stage='response-batch'"))
+        if len(rows)!=1 or strict_json(rows[0]['request'])!=expected_body or rows[0]['key']!=fingerprint([spec['annotation_case'],1]):
+            raise ValueError('source Terra request does not match planned annotation')
+        original_plans=[r[0] for r in queue.ledger.db.execute('SELECT DISTINCT plan FROM attempts')]
+        with queue.ledger.db:
+            queue.ledger.db.execute('UPDATE attempts SET plan=?',(plan['plan_sha256'],))
+        recovered=queue.reconcile_saved()
+        totals=tuple(queue.ledger.totals(plan['plan_sha256']))
+    finally:
+        queue.close()
+    report={'source':str(source),'original_plans':original_plans,'plan_sha256':plan['plan_sha256'],
+            'recovered':recovered,'spent_nanodollars':totals[0],'retained_nanodollars':totals[1],
+            'original_ledger_sha256':digest_bytes((src/'comparisons.sqlite3').read_bytes()),
+            'provider_calls':0,'accounting':'cost carried once in copied campaign ledger; source is read-only historical exposure'}
+    save(report_path,report,immutable=True)
+    return report
+
+
 def batch_run(plan, root, phase, items, budget, live, fixture, validator=None, imports=None):
     from experiments.batch_api import BatchQueue, SDKTransport, FixtureBatchTransport
     path = root / phase
@@ -339,6 +401,8 @@ def batch_run(plan, root, phase, items, budget, live, fixture, validator=None, i
                     previous = queue.result(fingerprint([logical,1]))
                     if previous is None or previous.get("status") not in {"completed","incomplete"}:
                         continue
+                    if any(c.get('type')=='refusal' for output in previous.get('output',[]) for c in output.get('content',[])):
+                        continue
                 proposed.append({**item,"slot":fingerprint([logical,attempt])})
             queue.submit(proposed, maximum=25)
             if not live:
@@ -350,7 +414,8 @@ def batch_run(plan, root, phase, items, budget, live, fixture, validator=None, i
                 if raw is None:
                     continue
                 valid = validator(item["slot"],raw) if validator else raw.get("status")=="completed"
-                if valid or attempt==2 or raw.get("status") not in {"completed","incomplete"}:
+                refused = any(c.get('type')=='refusal' for output in raw.get('output',[]) for c in output.get('content',[]))
+                if valid or refused or attempt==2 or raw.get("status") not in {"completed","incomplete"}:
                     results[item["slot"]] = {**raw,"batch_attempts":attempt}
         return {i["slot"]:results.get(i["slot"]) for i in items}
     finally:
@@ -579,15 +644,30 @@ def native_benchmark(plan, workspace, root, budget, *, live):
             experiment_id=cohort, cold_embedding_cache=True, resume=(path / "manifest.json").exists(), cumulative_resume=True))
 
 
+def require_refinement(plan, root):
+    expected = [root/'refinement'/arm.lower()/'instances'/case/f'sample-{n}.json'
+                for arm in core.ARMS for case in plan['development_ids']+plan['comparison_ids'] for n in (1,2,3)]
+    if any(not p.exists() for p in expected):
+        raise ValueError(f'reconcile all 216 refinement slots before association/judge; present {sum(p.exists() for p in expected)}')
+    from evaluation.aoe_study.judge import Ledger
+    path = root/'refinement/comparisons.sqlite3'
+    if path.exists():
+        with Ledger(path, read_only=True) as db:
+            if db.db.execute("SELECT 1 FROM attempts WHERE reserved>0 OR state IN ('dispatch_intent','delivery_unknown','provider_mismatch')").fetchone():
+                raise ValueError('refinement still has pending/unknown billing; reconcile before association/judge')
+    return True
+
+
 def final_slots(plan, root):
     from evaluation.aoe_semantic_posthoc.runner import make_slot
     slots, locations = core.final_slots(plan, root)
-    if len(slots) > 270:
+    if len(slots) > 240:
         raise ValueError("only declared final targets may be judged")
     return slots, locations
 
 
 def judge(plan, root, budget, *, live):
+    require_refinement(plan, root)
     from evaluation.aoe_semantic_posthoc.runner import tables
     from evaluation.aoe_semantic_posthoc.protocol import accepted
     from evaluation.decisions.adapters import Correctness
@@ -688,6 +768,7 @@ def development_comparison(plan, root, budget, *, live):
 
 
 def association(plan, root, budget, *, live):
+    require_refinement(plan, root)
     from evaluation.decisions.adapters import equivalence,frozen_assignment_audit
     from evaluation.decisions.protocol import question
     from .table_graph import table_to_graph
@@ -932,7 +1013,7 @@ def preflight(plan, workspace, root):
     texts = [annotation_request(c["context"]) for c in pack["cases"]]
     estimates = [max(1,(len(canonical(t))+3)//4) for t in texts]
     annotation_operational = sum(Decimal(n)*Decimal(".625")+512*Decimal("2.5") for n in estimates)/1000000
-    annotation_prudent = sum(Decimal(n)*Decimal(".625")+2048*Decimal("2.5") for n in estimates)/1000000
+    annotation_prudent = sum(Decimal(n)*Decimal("1.25")+2048*Decimal("2.5") for n in estimates)/1000000
     eq_specs = [question(c["context"],c["kind"]) for c in pack["cases"]]
     decision_estimate = sum((len(canonical(payload([q])))+3)//4 for q in eq_specs)
     nested = plan["counts"]["historical_nested_slots"]
@@ -1048,20 +1129,20 @@ def preflight(plan, workspace, root):
         "comparison_1500_input_512_output_usd":{"decisions":"0.00015","responses_luna":"0.000406",
             "responses_batch_luna":"0.000203","decisions_all_cached":"0.000015"},
         "comparability_note":"Illustrative equal-token accounting, not an assertion of equivalent prompts or quality."})
-    baseline_proxy=expected_policy/Decimal(reference["policy"]["logical_calls"])*240
+    baseline_proxy=Decimal(0)
     nested_oper=Decimal(rates["nested_finalization"]["input_30000_output_2048_no_cache_proxy_usd"])
     nested_full=Decimal(rates["nested_finalization"]["full_local_cap_scenario_usd"])
     refine_oper=Decimal(rates["refinement"]["input_60000_full_output_proxy_usd"])
     refine_full=Decimal(216)*(120000*Decimal('.0625')+8192*Decimal('.25'))/1000000
-    embedding_proxy=Decimal('0.2')
-    operational=annotation_operational+validation_proxy+5*expected_policy+nested_oper+refine_oper+verification_proxy+association_proxy+judge_proxy+baseline_proxy+embedding_proxy
-    cautious=2*annotation_prudent+2*validation_proxy+10*expected_policy+2*nested_full+2*refine_full+2*(verification_proxy+association_proxy+judge_proxy)+2*baseline_proxy+embedding_proxy
+    embedding_proxy=Decimal(0)
+    operational=annotation_operational+validation_proxy+refine_oper+verification_proxy+association_proxy+judge_proxy
+    cautious=2*annotation_prudent+2*validation_proxy+2*refine_full+2*(verification_proxy+association_proxy+judge_proxy)
     prices=pricing_table(load(ROOT/plan["config"]["pricing"]),live=True)
     from experiments.accounting import Ledger as RuntimeLedger
     ledger=RuntimeLedger({"max_generation_attempts":10000,"max_cost_usd":"1000000"},prices)
     policy_hold=Decimal(ledger.reserve("generation","openai",{"model":"gpt-6-luna","max_output_tokens":4096})[0])
     rates["global"].update({"operational_scenario_usd":str(operational),"cautious_scenario_usd":str(cautious),
-        "cautious_plus_max_serial_admission_headroom_usd":str(cautious+max(5*policy_hold,Decimal(reservation())/1000000000)),
+        "cautious_plus_max_serial_admission_headroom_usd":str(cautious+Decimal(reservation())/1000000000),
         "guaranteed_under_20":False,"provider_account_balance_verified":False,
         "scenario_limits":["Future graphs, final table sizes, retries and cache hits are unknown.",
             "Cautious scenario is a finite planning scenario, not a contractual maximum.",
@@ -1084,19 +1165,19 @@ def preflight(plan, workspace, root):
         historical["expanded-refinement-semantic-v1"]={"reconciled_estimate_usd":str(Decimal(spent)/1000000000),"retained_usd":str(Decimal(held)/1000000000)}
     rates["historical_read_only_exposure"]=historical
     rates["admission"]={"decisions_one_request_usd":str(Decimal(reservation())/1000000000),
-        "bms_five_concurrent_policy_requests_usd":str(5*policy_hold),
+        "bms_five_concurrent_policy_requests_usd":"0",
         "batch_25_finalizations_at_120k_input_usd":str(Decimal(25*charge({'model':'gpt-6-luna','max_output_tokens':8192},input_bound=120000))/1000000000),
         "note":"Headroom is not extra consumption. Pending Batch jobs keep their full reservations across phases."}
     native_hold=Decimal(ledger.reserve("generation","openai",{"model":"gpt-6-luna","max_output_tokens":16384})[0])
-    rates["contractual_envelopes"]={"policy_3150_dispatches_usd":str(3150*policy_hold),
-        "native_240_dispatches_usd":str(240*native_hold),
+    rates["contractual_envelopes"]={"policy_3150_dispatches_usd":"0",
+        "native_240_dispatches_usd":"0",
         "annotation_540_attempts_local_120k_input_usd":str(Decimal(540*charge({'model':'gpt-6.1-terra','max_output_tokens':2048},input_bound=120000))/1000000000),
-        "nested_1500_attempts_local_120k_input_usd":str(Decimal(1500*charge({'model':'gpt-6-luna','max_output_tokens':8192},input_bound=120000))/1000000000),
+        "nested_1500_attempts_local_120k_input_usd":"0",
         "refinement_432_attempts_local_120k_input_usd":str(Decimal(432*charge({'model':'gpt-6-luna','max_output_tokens':8192},input_bound=120000))/1000000000),
         "meaning":"Sum of billing envelopes over every possible dispatch, not a practical budget proposal or expected consumption. Future Decisions inventory is not yet fixed."}
     rates["inference_inventory"]={"bms_policy_upper":0,"native_deepread_generation_upper":0,
         "nested_logical_generations":0,"historical_nested_slots":600,"refinement_logical_generations":216,"annotation_logical_generations":270,
-        "batch_count_calls_upper_first_attempt":12,"batch_generation_attempts_upper_with_one_retry":24,
+        "batch_count_calls_upper_first_attempt":486,"batch_generation_attempts_upper_with_one_retry":972,
         "decisions_requests":"Artifact-dependent; validation inventory above is available now. Recompute before verification, association and final judging.",
         "bms3_development_reused_in_main":False,"nested_correctness_targets":0}
     # Exact per-comparison cache inventory is available only after the relevant
@@ -1116,7 +1197,7 @@ def preflight(plan, workspace, root):
         return {"complete_cache_hits":len(unique)-len(pending)-cache_refusals,"terminal_refusals":cache_refusals,"potential_missing_questions":len(pending),
             "transport":estimate_decisions(pending) if pending else {"unique_questions":0,"requests_estimate":0,"uncached_usd":"0"},
             "note":"Potential inventory includes conditional row/cell work. Unknown-delivery and exhausted-retry records require review, never automatic resubmission."}
-    if (root/"nested/archive.json").exists():
+    if plan.get('historical_nested_reuse') or (root/"nested/archive.json").exists():
         d=load(root/"verification/decisions.json") if (root/"verification/decisions.json").exists() else {}
         binding=core.align(plan,root,decisions=d,publish=False)
         realized["verification"]=inventory("verification",[question(c,c["kind"]) for c in binding["requests"].values()])
@@ -1205,25 +1286,37 @@ def report(plan, workspace, root):
     data["all_condition_paired_quality"]=paired
     if (root/"association/frozen-assignment-audit.json").exists():
         data["frozen_assignment_diagnostics"]=load(root/"association/frozen-assignment-audit.json")
-    data["condition_display_names"] = {"DR-UQ":"DR-UQ-BMS3", **{a:a+"-BMS3" for a in core.ARMS}}
+    data["condition_display_names"] = {a:a for a in ('DR-UQ', *core.ARMS)}
     data["resources"] = status(root)
     data["accounting"] = data["resources"]
-    data["campaign_complete"]=bool(len(slots)==270 and all(v["complete"] for v in data["resources"]["semantic_phase_status"].values())
-        and all(verdicts.get(s["slot"],{}).get("status")=="scored" for s in slots))
-    data["benchmark_warning"] = "Native DeepRead uses 10 rounds/16384 output and is not a resource-matched batching ablation."
+    data['semantic_coverage']={'scored':sum(verdicts.get(s['slot'],{}).get('status')=='scored' for s in slots),'targets':len(slots)}
+    try:
+        require_refinement(plan, root)
+        phases_terminal = True
+        for phase in ('verification','association'):
+            path=root/phase/'progress.json'
+            progress=load(path) if path.exists() else {}
+            records=list(progress.get('records',{}).values())
+            phases_terminal &= bool(progress) and not any(r['state'] in {'not_requested','dispatch_intent','unknown','provider_mismatch'} or r['automatically_retryable'] for r in records)
+        unresolved_billing=any(row['reserved'] or row['state'] in {'dispatch_intent','delivery_unknown','provider_mismatch'}
+            for rows in data['resources']['attempts_nanodollars'].values() for row in rows)
+        data['campaign_complete']=bool(len(slots)==240 and (root/'judge/final-evaluations.json').exists() and phases_terminal and not unresolved_billing)
+    except ValueError:
+        data['campaign_complete']=False
+    data["benchmark_warning"] = "Historical DR-UQ only; no BMS or native DeepRead benchmark was acquired."
     data["definitive_validated"] = bool(data["resources"]["validation"] and data["resources"]["validation"]["definitive_validated"])
     save(root / "report/report.json",data)
     render(root / "report",data)
     md=(root/"report/report.md").read_text(encoding="utf-8")
     md="Campaign status: "+("complete" if data["campaign_complete"] else "incomplete; inspect coverage and semantic-phase progress")+".\n\n"+md
-    md+="\n## Independent DeepRead benchmark and BMS controls\n\n"+data["benchmark_warning"]+"\n\n"
+    md+="\n## Historical DR-UQ and refinement\n\n"+data["benchmark_warning"]+"\n\n"
     md+="| Cohort | Condition | Queries | Normalized Cell F1 | Semantic Cell F1 | Semantic support |\n|---|---|---:|---:|---:|---:|\n"
     for cohort,arms in performance.items():
         if cohort=="all":continue
         for arm,values in arms.items():
             m=values["metrics"]
             md+=f"| {cohort} | {data['condition_display_names'].get(arm,arm)} | {values['queries']} | {m['normalized_cell_f1']['mean']} | {m['semantic_cell_f1']['mean']} | {m['semantic_cell_f1']['support']} |\n"
-    md+="\nNo uncertainty is assigned to the single-run native benchmark. Nested samples are never correctness targets.\n"
+    md+="\nNested samples are never correctness targets. Operational completion and semantic coverage are reported separately.\n"
     atomic(root/"report/report.md",md.encode())
     return result
 
@@ -1411,7 +1504,8 @@ $out = 'results/phase2_aoe/decisions-bms3-live-v3'
 & $py -B -m deepreadUQ.main_UQ decisions status --workspace $prep --output-root $out
 # & $py -B -m deepreadUQ.main_UQ decisions report --workspace $prep --output-root $out
 '''
-    atomic(workspace / "commands.ps1",commands.replace("results/phase2_aoe/decisions-bms3-preparation-v5",workspace.resolve().as_posix()).encode("utf-8-sig"))
+    commands=commands.replace('results/phase2_aoe/decisions-bms3-preparation-v6',workspace.resolve().as_posix()).replace('decisions-bms3-live-v3','decisions-bms3-live-v5')
+    atomic(workspace / "commands.ps1",commands.encode("utf-8-sig"))
 
 
 def simulate_all(plan,workspace,root):
@@ -1453,7 +1547,8 @@ def simulate_all(plan,workspace,root):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=("prepare","preflight","audit","validate","run","resume","status","report","simulate","simulate-all"))
+    parser.add_argument("command",choices=("prepare","preflight","recover-smoke","audit","validate","run","resume","status","report","simulate","simulate-all"))
+    parser.add_argument('--source-root',type=Path)
     parser.add_argument("--workspace",type=Path,default=DEFAULT)
     parser.add_argument("--output-root",type=Path,default=LIVE)
     parser.add_argument("--phase",choices=PHASES)
@@ -1477,6 +1572,10 @@ def main(argv=None):
                 raise ValueError("historical experiment root cannot be reused")
             if args.command == "status":
                 result = status(root)
+            elif args.command == 'recover-smoke':
+                if args.source_root is None:
+                    raise ValueError('--source-root is required')
+                result=recover_smoke(plan,args.workspace,root,args.source_root)
             elif args.command == "preflight":
                 result = preflight(plan,args.workspace,root)
             elif args.command == "report":

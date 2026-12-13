@@ -204,7 +204,7 @@ def validate(response, context):
 
 def count_payload(payload):
     fields = ("model", "input", "instructions", "text", "reasoning", "truncation")
-    return {name: payload[name] for name in fields}
+    return {name: payload[name] for name in fields if name in payload}
 
 
 class OpenAITransport:
