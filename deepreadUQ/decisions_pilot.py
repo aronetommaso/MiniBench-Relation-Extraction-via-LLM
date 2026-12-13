@@ -19,8 +19,8 @@ from .sampling import graph_path, save_sample, synthetic_table, get_client, resp
 from .reliability import selection
 
 VERSION = "aoe-decisions-bms3-v2"
-DEFAULT = OUTPUT / "decisions-bms3-preparation-v5"
-LIVE = OUTPUT / "decisions-bms3-live-v2"
+DEFAULT = OUTPUT / "decisions-bms3-preparation-v6"
+LIVE = OUTPUT / "decisions-bms3-live-v3"
 PHASES = ("provider-smoke", "annotations", "validation-verifier", "validation-judge", "validation-packing", "validation-tables",
           "bms1-development", "bms3-development", "bms3-comparison", "development-comparison", "nested-finalization", "verification",
           "association", "refinement", "judge", "deepread-benchmark")
@@ -49,6 +49,8 @@ def prepare(workspace):
         "development_ids": previous["development_ids"], "comparison_ids": previous["new_ids"],
         "evaluation_config": previous["evaluator"], "pricing": load(ROOT / config["pricing"]), "code": implementation(),
         "workspace": str(workspace.resolve()), "backend": "decisions", "responses_backend_available": True,
+        "historical_nested_reuse": True,
+        "disabled_phases": ["bms1-development", "bms3-development", "bms3-comparison", "development-comparison", "nested-finalization", "deepread-benchmark"],
         "cohort_note": "18 comparison instances were previously inspected; not a new held-out test set",
         "threshold": .95, "bootstrap_replicates": 1000, "seed": 42, "refinement_replicates": 3,
         "preliminary": PRELIMINARY, "definitive": DEFINITIVE, "decisions_pricing": PRICES,
@@ -63,8 +65,8 @@ def prepare(workspace):
         "deepread": {"condition": "DR-BASE", "retriever": "vector", "retrieval_top_k": 2, "max_policy_calls": 10,
             "max_input_tokens": 120000, "max_policy_input_tokens": 250000, "max_output_tokens": 16384,
             "max_embedding_tokens": 150000, "max_embedding_attempts": 64, "base_match_action_budget": False},
-        "counts": {"bms3_nested_slots": 600, "bms1_control_slots": 150, "refinement_slots": 216,
-                   "main_final_targets": 264, "control_final_targets": 6, "nested_gold_judgments": 0},
+        "counts": {"historical_nested_slots": 600, "historical_unusable_samples": 74, "refinement_slots": 216,
+                   "main_final_targets": 240, "control_final_targets": 0, "nested_gold_judgments": 0},
         "dataset": {cohort: data_contract(split, select(split, ids)) for cohort, split, ids in
             (("development", "pilot", previous["development_ids"]), ("comparison", "test", previous["new_ids"]))}}
     plan["plan_sha256"] = fingerprint(plan)
@@ -309,7 +311,8 @@ def explore(plan, workspace, root, phase, budget, *, live):
 
 
 def sources(root):
-    return {"development": root / "bms3-development", "comparison": root / "bms3-comparison"}
+    return {"development": OUTPUT / "aoe-scientific-live-dr-uq",
+            "comparison": OUTPUT / "expanded-refinement-live-v1/nested-expanded-v1"}
 
 
 def batch_run(plan, root, phase, items, budget, live, fixture, validator=None, imports=None):
@@ -579,19 +582,6 @@ def native_benchmark(plan, workspace, root, budget, *, live):
 def final_slots(plan, root):
     from evaluation.aoe_semantic_posthoc.runner import make_slot
     slots, locations = core.final_slots(plan, root)
-    for source, cohort, ids, arm in [(root / "bms1-development", "development", plan["development_ids"], "DR-UQ-BMS1"),
-            *((root / "deepread-benchmark" / cohort, "new" if cohort == "comparison" else cohort, plan[key], "DeepRead")
-              for cohort,key in (("development", "development_ids"), ("comparison", "comparison_ids")))]:
-        for r in select("pilot" if cohort == "development" else "test", ids):
-            folder = source / "instances" / r["record_id"]
-            if not (folder / "trajectories/1/sample-1.json").exists():
-                continue
-            picked = selection(folder, 1 if arm == "DeepRead" else 5, 1 if arm == "DeepRead" else 5)["fallback"]
-            t,n = (picked["trajectory"], picked["generation"]) if picked else (1,1)
-            path = folder / "trajectories" / str(t) / f"sample-{n}.json"
-            sample = load(path)
-            slot = make_slot(r,cohort,arm,t,n,sample["prediction"],sample["status"])
-            slots.append(slot); locations[slot["slot"]] = str(path)
     if len(slots) > 270:
         raise ValueError("only declared final targets may be judged")
     return slots, locations
@@ -945,7 +935,7 @@ def preflight(plan, workspace, root):
     annotation_prudent = sum(Decimal(n)*Decimal(".625")+2048*Decimal("2.5") for n in estimates)/1000000
     eq_specs = [question(c["context"],c["kind"]) for c in pack["cases"]]
     decision_estimate = sum((len(canonical(payload([q])))+3)//4 for q in eq_specs)
-    nested = plan["counts"]["bms3_nested_slots"] + plan["counts"]["bms1_control_slots"]
+    nested = plan["counts"]["historical_nested_slots"]
     # Historical scenario anchors are explicitly not guaranteed future consumption.
     development = load(OUTPUT / "aoe-scientific-live-dr-uq/resources.json")
     reference = {row["phase"]:row for row in development["by_phase"]}
@@ -959,20 +949,20 @@ def preflight(plan, workspace, root):
         "validation":{"equivalence_comparisons":270,"judge_comparisons":len(load(workspace / "judge-pack.json")["cases"]),
                  "human_cases":len(load(workspace / "human-audit-template.json")),"decision_input_tokens_estimate":decision_estimate,
                  "equivalence_uncached_estimate_usd":str(Decimal(decision_estimate)*Decimal(".10")/1000000)},
-        "bms":{"trajectories":150,"policy_calls_upper":3150,"elementary_actions_upper":3000,
-               "historical_bms1_development_policy_proxy_usd":str(expected_policy),
-               "bms3_24_policy_proxy_usd":str(4*expected_policy),"bms1_6_policy_proxy_usd":str(expected_policy),
-               "note":"BMS-3 token use is unknown; do not assume speedup or cost reduction before measurements."},
-        "nested_finalization":{"slots":nested,"attempts_upper":2*nested,"first_batch_jobs_upper":30,
-            "input_30000_output_2048_no_cache_proxy_usd":str(Decimal(nested)*(30000*Decimal(".0625")+2048*Decimal(".25"))/1000000),
-            "full_local_cap_scenario_usd":str(Decimal(nested)*(120000*Decimal(".0625")+8192*Decimal(".25"))/1000000)},
+        "bms":{"trajectories":0,"policy_calls_upper":0,"elementary_actions_upper":0,
+               "historical_bms1_development_policy_proxy_usd":"0",
+               "bms3_24_policy_proxy_usd":"0","bms1_6_policy_proxy_usd":"0",
+               "note":"BMS-1/BMS-3 and all new trajectory acquisition disabled; historical DR-UQ archive reused."},
+        "nested_finalization":{"slots":0,"attempts_upper":0,"first_batch_jobs_upper":0,
+            "input_30000_output_2048_no_cache_proxy_usd":"0",
+            "full_local_cap_scenario_usd":"0"},
         "refinement":{"slots":216,"attempts_upper":432,"first_batch_jobs_upper":9,
             "input_60000_full_output_proxy_usd":str(Decimal(216)*(60000*Decimal(".0625")+8192*Decimal(".25"))/1000000)},
         "decisions":{"pricing":PRICES,"current_development_reference_comparisons":2067,
             "future_comparisons":"Conditional on sampled graphs and final answers; update preflight before each semantic phase.",
             "batch_discount":False,"output_charge":"0"},
-        "benchmark":{"instances":24,"generation_calls_upper":240,"native_workflow":True,"output_cap":16384,
-            "matched_resource_ablation":False,"historical_six_to_24_policy_proxy_usd":str(4*expected_policy)},
+        "benchmark":{"instances":0,"generation_calls_upper":0,"native_workflow":False,"output_cap":0,
+            "matched_resource_ablation":False,"historical_six_to_24_policy_proxy_usd":"0"},
         "global":{"consumption_target_usd":"20","authorized_budget":False,"committed":status(root)["total_committed_usd"],
             "future_holds":"Admission reservations are separate from expected spend; unknown deliveries retain holds.",
             "counting":"Offline character estimates are not provider token counts. Live Batch input counting is authorized with its phase."}}
@@ -1104,11 +1094,11 @@ def preflight(plan, workspace, root):
         "nested_1500_attempts_local_120k_input_usd":str(Decimal(1500*charge({'model':'gpt-6-luna','max_output_tokens':8192},input_bound=120000))/1000000000),
         "refinement_432_attempts_local_120k_input_usd":str(Decimal(432*charge({'model':'gpt-6-luna','max_output_tokens':8192},input_bound=120000))/1000000000),
         "meaning":"Sum of billing envelopes over every possible dispatch, not a practical budget proposal or expected consumption. Future Decisions inventory is not yet fixed."}
-    rates["inference_inventory"]={"bms_policy_upper":3150,"native_deepread_generation_upper":240,
-        "nested_logical_generations":750,"refinement_logical_generations":216,"annotation_logical_generations":270,
-        "batch_count_calls_upper_first_attempt":1236,"batch_generation_attempts_upper_with_one_retry":2472,
+    rates["inference_inventory"]={"bms_policy_upper":0,"native_deepread_generation_upper":0,
+        "nested_logical_generations":0,"historical_nested_slots":600,"refinement_logical_generations":216,"annotation_logical_generations":270,
+        "batch_count_calls_upper_first_attempt":12,"batch_generation_attempts_upper_with_one_retry":24,
         "decisions_requests":"Artifact-dependent; validation inventory above is available now. Recompute before verification, association and final judging.",
-        "bms3_development_reused_in_main":True,"nested_correctness_targets":0}
+        "bms3_development_reused_in_main":False,"nested_correctness_targets":0}
     # Exact per-comparison cache inventory is available only after the relevant
     # source artifacts exist. No historical Terra receipt is imported here.
     realized={}
@@ -1386,16 +1376,14 @@ funds, preserve its artifacts and use resume with an explicit cumulative increas
         "No live calls are made by preparation. Frozen plan: `"+plan["plan_sha256"]+"`.\n\n"
         "Terra annotations are synthetic/provisional until independently reviewed. Terra is independent from Luna, not from historical Terra judgments.\n\n"
         "Human initial audit: exactly 36 verifier and 12 judge cases, frozen before all Luna outputs. Additional reviews remain separate. Preliminary pilot eligibility and definitive methodology validation are distinct; simulations cannot pass either live gate.\n\n"
-        "BMS-3 keeps standard STOP and disables adaptive_stop. BMS-1 development adds 150 slots only if no compatible corrected archive exists. BMS-3 development is acquired once and reused by the 24-query main pilot.\n\n"
-        "Native DeepRead: independent 24-query benchmark, 10 rounds, output16384, input120000/total250000, Vector2, embedding150000/64. It is not a matched batching ablation.\n\n"
-        "750 possible nested slots, 216 refinement slots, 264 main final targets and six BMS-1 selected controls. Unselected nested outputs are never sent to correctness evaluation.\n\n"
+        "Historical DR-UQ nested archives are reused for all 24 instances; new trajectories, BMS controls, DeepRead and nested-finalization are disabled. The 74 unusable historical samples remain explicit and are not recovered or imputed.\n\n"
+        "600 historical nested slots, 216 refinement slots and at most 240 final answers are evaluated.\n\n"
         "Input/cache/output rates are frozen in pricing; Decisions never receives the Responses Batch discount. The 20 USD consumption goal is not an approval or guarantee.\n\n"
         "Before bulk annotation, run the separately authorized provider-smoke: one existing Terra Batch annotation and two existing Decisions questions outside the blind audit. Successful receipts are reused, leaving 269 new annotations. The offline fixture cannot establish the real provider contract.\n\nSee smoke.json, prompts.json, equivalence-pack.json, judge-pack.json, human-audit-template.json and commands.ps1. Run preflight after each artifact-dependent stage before choosing a live ceiling.\n").encode())
     commands = r'''# Run from repository root. Preparation/status/report/audit never contact providers.
 $py = '.\.venv\Scripts\python.exe'
-$prep = 'results/phase2_aoe/decisions-bms3-preparation-v5'
-$out = 'results/phase2_aoe/decisions-bms3-live-v2'
-& $py -B -m deepreadUQ.main_UQ decisions prepare --workspace $prep
+$prep = 'results/phase2_aoe/decisions-bms3-preparation-v6'
+$out = 'results/phase2_aoe/decisions-bms3-live-v3'
 & $py -B -m deepreadUQ.main_UQ decisions preflight --workspace $prep --output-root $out
 # Full offline simulation uses a separate root and cannot validate the live methodology.
 # & $py -B -m deepreadUQ.main_UQ decisions simulate-all --workspace $prep --output-root results/phase2_aoe/decisions-bms3-simulation-v5
@@ -1410,10 +1398,7 @@ $out = 'results/phase2_aoe/decisions-bms3-live-v2'
 #    Additional reviews are kept separate and cannot replace a missing assigned review.
 # 3. validation-verifier, validation-judge, validation-packing, validation-tables.
 # 4. audit --reviews $reviews (offline). Failed gates block the pilot.
-# 5. bms1-development, bms3-development, nested-finalization (300 slots; resume Batch).
-# 6. development-comparison. Inspect the paired six-query report.
-# 7. bms3-comparison, nested-finalization (450 additional slots; no duplicate acquisition).
-# 8. verification, refinement (216 Batch slots), association, deepread-benchmark, judge.
+# 5. verification (Decisions), refinement (Responses Batch, 216 slots), association (Decisions), judge (Decisions).
 # Preflight again before each phase; review artifact-dependent inventories.
 # $hash = (Get-Content "$prep/plan.json" -Raw | ConvertFrom-Json).plan_sha256
 # $phase = Read-Host 'Phase to execute'
@@ -1504,6 +1489,8 @@ def main(argv=None):
             else:
                 if args.live == args.simulate or not args.phase:
                     raise ValueError("execution requires a phase and exactly one of --live/--simulate")
+                if args.phase in plan.get("disabled_phases", []):
+                    raise ValueError(f"phase {args.phase} is disabled in this Hard SeSE-only Decisions campaign; historical DR-UQ archives are reused")
                 save(root / "mode.json", {"plan_sha256":plan["plan_sha256"],"live":args.live},immutable=True)
                 if args.live and args.phase not in {"provider-smoke","annotations","validation-verifier","validation-judge","validation-packing","validation-tables"}:
                     if not (root / "validation-report.json").exists() or not load(root / "validation-report.json")["exploratory_eligible"]:

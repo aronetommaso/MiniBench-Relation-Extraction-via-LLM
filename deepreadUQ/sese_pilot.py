@@ -228,7 +228,7 @@ def acquire(plan, prepared, root, budget, *, live, phase_budget=None):
 
 
 def archive_sources(plan, root, *, historical=False):
-    if historical or plan.get("config", {}).get("historical_nested_reuse"):
+    if historical or plan.get("historical_nested_reuse") or plan.get("config", {}).get("historical_nested_reuse"):
         return {"development": OUTPUT / "aoe-scientific-live-dr-uq",
                 "comparison": OUTPUT / "expanded-refinement-live-v1/nested-expanded-v1"}
     archive = load(root / "nested/archive.json")
@@ -656,7 +656,7 @@ def refine(plan, root, budget, *, live):
 def final_slots(plan, root):
     from evaluation.aoe_semantic_posthoc.runner import make_slot
     sources = archive_sources(plan, root)
-    archive_live = True if plan.get("config", {}).get("historical_nested_reuse") else load(root / "nested/archive.json")["live"]
+    archive_live = True if (plan.get("historical_nested_reuse") or plan.get("config", {}).get("historical_nested_reuse")) else load(root / "nested/archive.json")["live"]
     for arm in ARMS:
         path = root / "refinement" / arm.lower() / "manifest.json"
         if path.exists():
