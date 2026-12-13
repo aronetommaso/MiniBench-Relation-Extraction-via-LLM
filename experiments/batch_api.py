@@ -62,6 +62,8 @@ class BatchQueue:
         self.root.mkdir(parents=True, exist_ok=True)
         save(self.root / "binding.json", {"plan": plan, "simulated": simulated, "endpoint": "/v1/responses"}, immutable=True)
         self.ledger = Ledger(self.root / "comparisons.sqlite3")
+        self.ledger.db.execute("CREATE TABLE IF NOT EXISTS imported_batch_results (key TEXT PRIMARY KEY, body BLOB NOT NULL, receipt BLOB NOT NULL, source TEXT NOT NULL)")
+        self.ledger.db.commit()
         self.limit = None
 
     def close(self):
@@ -74,14 +76,33 @@ class BatchQueue:
 
     def result(self, slot):
         row = self.ledger.get(slot, "response-batch")
-        return strict_json(row["receipt"]) if row and row["state"] in {"completed", "invalid_response", "rejected"} else None
+        if row and row["state"] in {"completed", "invalid_response", "rejected"}:return strict_json(row["receipt"])
+        imported=self.ledger.db.execute("SELECT receipt FROM imported_batch_results WHERE key=?",(slot,)).fetchone()
+        return strict_json(imported[0]) if imported else None
+
+    def import_result(self, source, slot, body):
+        """Reuse a compatible smoke receipt without duplicating its original charge."""
+        source=Path(source)
+        if not source.exists() or self.result(slot) is not None:return False
+        with Ledger(source,read_only=True) as db:
+            row=db.get(slot,"response-batch")
+            if not row or row["state"]!="completed" or strict_json(row["request"])!=body:return False
+            receipt=strict_json(row["receipt"])
+            if receipt.get("status")!="completed" or receipt.get("model")!=body["model"]:return False
+            charge(body,receipt["usage"])
+        with self.ledger.db:
+            self.ledger.db.execute("INSERT INTO imported_batch_results VALUES (?,?,?,?)",(slot,canonical(body),canonical(receipt),str(source)))
+        return True
 
     def submit(self, items, *, maximum=25):
         if self.transport is None:
             raise ValueError("Batch submission requires an explicit transport")
         planned={i["slot"] for path in (self.root/"jobs").glob("*.json")
                  for i in strict_json(path.read_bytes())["items"]}
-        pending = [i for i in items if i["slot"] not in planned and self.ledger.get(i["slot"], "response-batch") is None]
+        for item in items:
+            old=self.ledger.db.execute("SELECT body FROM imported_batch_results WHERE key=?",(item["slot"],)).fetchone()
+            if old and strict_json(old[0])!=item["body"]:raise ValueError("imported Batch slot body changed")
+        pending = [i for i in items if i["slot"] not in planned and self.result(i["slot"]) is None and self.ledger.get(i["slot"], "response-batch") is None]
         while pending:
             selected = []
             funds = self.limit - sum(self.ledger.totals(self.plan)) if self.limit is not None else -1
@@ -175,6 +196,13 @@ class BatchQueue:
             for key in ("output_file_id", "error_file_id"):
                 if response.get(key):
                     raw = self.transport.content(response[key])
+                    # Preserve the provider's original result envelope, including
+                    # request IDs and errors, before normalizing individual bodies.
+                    save_path=self.root/"receipts"/(fingerprint(response[key])+".jsonl")
+                    from experiments.persistence import atomic
+                    if save_path.exists() and save_path.read_bytes()!=raw:
+                        raise ValueError("provider Batch output file changed")
+                    atomic(save_path,raw)
                     lines.extend(strict_json(line) for line in raw.splitlines() if line.strip())
             counts = {key: sum(line.get("custom_id") == key for line in lines) for key in by_slot}
             if any(line.get("custom_id") not in by_slot for line in lines) or any(v > 1 for v in counts.values()):
@@ -187,7 +215,7 @@ class BatchQueue:
                 body = ((line or {}).get("response") or {}).get("body")
                 if body and body.get("usage"):
                     try:
-                        if body.get("model") != item["body"]["model"] or body["usage"]["input_tokens"] > item["input_bound"]:
+                        if line["response"].get("status_code")!=200 or body.get("model") != item["body"]["model"] or body["usage"]["input_tokens"] > item["input_bound"]:
                             raise ValueError("provider mismatch")
                         spent = 0 if self.simulated else charge(item["body"], body["usage"])
                         if spent > item["reservation"]:
@@ -195,7 +223,8 @@ class BatchQueue:
                     except (ValueError, KeyError, TypeError):
                         self.ledger.finish(slot, "response-batch", "provider_mismatch", line, 0)
                         raise ValueError("Batch provider usage mismatch; reservations retained")
-                    self.ledger.finish(slot, "response-batch", "completed", body, 0, spent)
+                    self.ledger.finish(slot, "response-batch", "completed", {**body,"batch_id":job["batch_id"],
+                        "batch_custom_id":slot,"batch_request_id":line["response"].get("request_id")}, 0, spent)
                 elif line and (line.get("response") or {}).get("status_code") == 400:
                     self.ledger.finish(slot, "response-batch", "rejected", line, 0, 0)
                 else:
@@ -229,8 +258,8 @@ class FixtureBatchTransport:
         for line in self.uploads[file_id].splitlines():
             row = strict_json(line); body = row["body"]
             text = self.output(row["custom_id"], body)
-            results.append({"custom_id": row["custom_id"], "response": {"status_code": 200, "body": {
-                "model": body["model"], "status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": text}]}],
+            results.append({"custom_id": row["custom_id"], "response": {"status_code": 200,"request_id":"fixture-request-"+row["custom_id"], "body": {
+                "id":"resp-fixture-"+row["custom_id"],"model": body["model"], "status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": text}]}],
                 "usage": {"input_tokens": self.count_input(body), "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
                           "output_tokens": 30, "output_tokens_details": {"reasoning_tokens": 0}}}}})
         return b"\n".join(canonical(r) for r in results)

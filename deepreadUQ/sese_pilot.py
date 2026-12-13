@@ -22,8 +22,8 @@ from .semantic_uncertainty import calculate
 
 
 VERSION = "aoe-hard-sese-final-answer-v1"
-DEFAULT = OUTPUT / "hard-sese-preparation-v4"
-LIVE = OUTPUT / "hard-sese-live-v1"
+DEFAULT = OUTPUT / "hard-sese-preparation-v5"
+LIVE = OUTPUT / "hard-sese-live-v2"
 ARMS = ("DR-REFINE-BLIND", "DR-REFINE-SHANNON", "DR-REFINE-SESE")
 PHASES = ("nested", "verification", "refinement", "judge", "association")
 
@@ -52,15 +52,16 @@ def historical_cost_anchors(cfg, pricing, nested):
     average_input = Decimal(refinement["usage"]["input_tokens"]["known_subtotal"]) / refinement["logical_calls"]
     refinement_full = 216 * (average_input * amount(price["input_rate"]) + 8192 * amount(price["output_rate"])) / 1000000
     headroom = max(amount(v["finalization_and_concurrent_policy_headroom_per_instance_usd"]) for v in nested.values())
-    return {"nested_generation_operational_usd": str(4 * amount(previous["historical_operational_generation_usd"])),
-        "nested_generation_cautious_usd": str(4 * amount(previous["historical_cautious_generation_usd"])),
+    return {"nested_generation_operational_usd": "0",
+        "nested_generation_cautious_usd": "0",
+        "historical_nested_generation_reference_usd": str(4 * amount(previous["historical_operational_generation_usd"])),
         "embedding_contractual_upper_usd": str(embeddings),
         "refinement_historical_216_calls_usd": str(3 * amount(refinement["estimated_cost_usd"])),
         "refinement_historical_input_full_8192_output_usd": str(refinement_full),
         "refinement_same_input_full_output_and_one_retry_usd": str(2 * refinement_full),
         "historical_refinement_mean_input_tokens": str(average_input),
-        "nested_concurrent_admission_headroom_usd": str(headroom),
-        "nested_cautious_consumption_plus_admission_headroom_usd": str(4 * amount(previous["historical_cautious_generation_usd"]) + embeddings + headroom),
+        "nested_concurrent_admission_headroom_usd": "0",
+        "nested_cautious_consumption_plus_admission_headroom_usd": "0",
         "uncertainties": ["Semantic class payloads may exceed historical refinement input sizes.",
             "Equivalence verification and final judging require conditional cache-aware preflights.",
             "Historical runtime estimates cover six development queries, scaled to 24; task complexity varies.",
@@ -72,10 +73,32 @@ def prepare(workspace):
     old = load(OUTPUT / "expanded-refinement-ready-v1/manifest.json")
     cfg = configuration(None, "DR-UQ")
     cfg.update(old["nested_config"])
-    cfg.update(runtime_protocol="reliability-v1", max_policy_output_tokens=4096, max_final_output_tokens=8192)
+    cfg.update(runtime_protocol="reliability-v1", max_policy_output_tokens=4096, max_final_output_tokens=8192,
+               historical_nested_reuse=True, disabled_live_phases=["nested", "development-bms1", "development-bms3", "bms3-comparison", "bms1-vs-bms3"])
     pricing = load(ROOT / cfg["pricing"])
     records = {"development": select("pilot", old["development_ids"]), "comparison": select("test", old["new_ids"])}
     nested = {name: preflight(cfg, rows, pricing_table(pricing, live=True)) for name, rows in records.items()}
+    historical_roots = {"development": OUTPUT / "aoe-scientific-live-dr-uq",
+                        "comparison": OUTPUT / "expanded-refinement-live-v1/nested-expanded-v1"}
+    missing_samples, unusable_samples = [], []
+    for cohort, _, rows in (("development", "pilot", records["development"]), ("comparison", "test", records["comparison"])):
+        source = historical_roots[cohort]
+        for record in rows:
+            case = record["record_id"]
+            for t in range(1, 6):
+                for n in range(1, 6):
+                    path = source / "instances" / case / "trajectories" / str(t) / f"sample-{n}.json"
+                    if not path.exists():
+                        missing_samples.append({"cohort": cohort, "instance": case, "trajectory": t, "generation": n})
+                    else:
+                        try:
+                            sample = load(path)
+                            if sample.get("prediction") is None:
+                                unusable_samples.append({"cohort": cohort, "instance": case, "trajectory": t, "generation": n,
+                                                         "reason": sample.get("status", "null_prediction")})
+                        except (OSError, ValueError):
+                            unusable_samples.append({"cohort": cohort, "instance": case, "trajectory": t, "generation": n,
+                                                     "reason": "unreadable_sample"})
     billing = Ledger({"max_generation_attempts": 100000, "max_cost_usd": "10000000"}, pricing_table(pricing, live=True))
     reserve = amount(billing.reserve("generation", cfg["provider"], {"model": cfg["model"], "max_output_tokens": 8192})[0])
     plan = {"version": VERSION, "config": cfg, "alignment_config": ALIGNMENT_CONFIG,
@@ -86,8 +109,13 @@ def prepare(workspace):
         "workspace": str(workspace.resolve()), "query_error_threshold": .5, "query_sensitivity": [.25, .75, 1.0],
         "cell_error_credit_threshold": 1.0, "cell_sensitivity": .5, "bootstrap_replicates": 1000, "seed": 42,
         "arms": list(ARMS), "refinement_replicates": 3, "final_answers_upper": 240,
-        "preflight": {"nested": nested, "nested_slots": 600, "nested_generation_requests_upper": sum(r["max_generation_calls"] for r in nested.values()),
-            "nested_policy_requests_upper": 2520, "nested_finalization_slots": 600,
+        "preflight": {"nested": {"status": "disabled_historical_reuse", "sources": {
+                "development": str(OUTPUT / "aoe-scientific-live-dr-uq"),
+                "comparison": str(OUTPUT / "expanded-refinement-live-v1/nested-expanded-v1")},
+                "missing_samples": missing_samples, "unusable_samples": unusable_samples,
+                "new_generation_requests": 0, "new_policy_requests": 0},
+            "nested_slots": 600, "nested_generation_requests_upper": 0,
+            "nested_policy_requests_upper": 0, "nested_finalization_slots": 600,
             "nested_finalization_attempts_upper": 1200,
             "operational_anchors": historical_cost_anchors(cfg, pricing, nested),
             "refinement": {"logical_slots": 216, "requests_without_retry": 216, "requests_with_one_retry_upper": 432,
@@ -97,7 +125,7 @@ def prepare(workspace):
             "judge": {"logical_final_answers_upper": 240, "nested_targets_forbidden": True, "transport": "original",
                       "status": "conditional_on_final_tables; cache-aware exact preflight after outputs"},
             "audit": {"default_paid_requests": 0, "status": "separately authorized if needed"}},
-        "runtime_archive_reuse": "Only a complete compatible 24-query homogeneous reliability archive may replace new acquisition",
+        "runtime_archive_reuse": "Historical DR-UQ nested archives are the frozen source for this Hard SeSE-only campaign; missing samples remain explicit and are never regenerated.",
         "historical_recovery_overlay": "analysis only; not eligible as homogeneous pilot acquisition"}
     plan["plan_sha256"] = fingerprint(plan)
     with writer_lock(workspace):
@@ -200,7 +228,7 @@ def acquire(plan, prepared, root, budget, *, live, phase_budget=None):
 
 
 def archive_sources(plan, root, *, historical=False):
-    if historical:
+    if historical or plan.get("config", {}).get("historical_nested_reuse"):
         return {"development": OUTPUT / "aoe-scientific-live-dr-uq",
                 "comparison": OUTPUT / "expanded-refinement-live-v1/nested-expanded-v1"}
     archive = load(root / "nested/archive.json")
@@ -628,7 +656,7 @@ def refine(plan, root, budget, *, live):
 def final_slots(plan, root):
     from evaluation.aoe_semantic_posthoc.runner import make_slot
     sources = archive_sources(plan, root)
-    archive_live = load(root / "nested/archive.json")["live"]
+    archive_live = True if plan.get("config", {}).get("historical_nested_reuse") else load(root / "nested/archive.json")["live"]
     for arm in ARMS:
         path = root / "refinement" / arm.lower() / "manifest.json"
         if path.exists():
@@ -918,14 +946,14 @@ def safe_output(root):
 
 def write_docs(workspace, plan):
     atomic(workspace / "methodology.md", METHODOLOGY.encode())
-    lines = ["# Hard SeSE and final-answer pilot preparation", "", "No live calls are performed by preparation.", "",
-             f"Plan SHA256 `{plan['plan_sha256']}`.", "", "24 AOE queries use one shared corrected nested acquisition, 600 logical slots.",
+    lines = ["# Hard SeSE-only and final-answer pilot preparation", "", "No live calls are performed by preparation. Historical DR-UQ nested archives are reused; nested acquisition is disabled.", "",
+             f"Plan SHA256 `{plan['plan_sha256']}`.", "", "24 AOE queries use the shared historical DR-UQ archive, 600 logical slots; missing samples remain explicit.",
              "Three refinement arms each schedule 72 independent finalizations. At most 240 final answers are correctness targets.",
              "The 18 comparison queries have already been examined and are not an independent test cohort.", "",
-             "## Execution", "", "Commands are in commands.ps1. Each live phase requires explicit phase and cumulative budgets.",
+             "## Execution", "", "Commands are in commands.ps1. Only verification, refinement, association and judge are enabled; each live phase requires explicit budgets.",
              "Budget increases append a new authorization without replacing prior grants or resetting costs.",
              "Original runtime and semantic-judge artifacts and ledgers remain read-only historical sources.", "",
-             "## Costs", "", "Nested and refinement upper bounds and historical operational anchors are in preflight.json. Verifier and judge counts depend on realized outputs.",
+             "## Costs", "", "New nested generation and policy cost is USD 0. Refinement, verifier and judge counts depend on realized outputs and cache hits.",
              "Prepare alignment and final-answer judge preflights before dispatching those phases. Exact-compatible cached verdicts are reused.",
              "Default equivalence verification batches up to four independent comparisons. Correctness uses the unchanged original single-comparison prompt.",
              "Compact correctness batching is implemented as an opt-in transport for controlled fixtures, and is excluded from this frozen pilot.", "",
@@ -935,37 +963,32 @@ def write_docs(workspace, plan):
              "New final values can be associated with frozen classes using the separate association phase. They never update sampled frequencies.", ""]
     anchors = plan["preflight"]["operational_anchors"]
     lines += ["## Operational planning anchors (USD)", "",
-        f"Nested generation: {anchors['nested_generation_operational_usd']} operational; {anchors['nested_generation_cautious_usd']} cautious.",
+        "Nested generation: disabled (historical archive reuse; USD 0 new generation calls).",
         f"Cold/query embedding upper: {anchors['embedding_contractual_upper_usd']}.",
         f"216 refinement calls: {anchors['refinement_historical_216_calls_usd']} at historical use; "
         f"{anchors['refinement_historical_input_full_8192_output_usd']} with historical input and full output; "
         f"{anchors['refinement_same_input_full_output_and_one_retry_usd']} including one retry.",
         "These are extrapolations. Semantic-class payloads can be larger. A total verifier/judge cost cannot be identified before the candidate and final-table inventories exist.",
         "No live budget is implicitly approved by any estimate. Token counting is also a network call and is only performed inside explicitly authorized live phases.", ""]
-    lines += [f"Nested admission headroom: USD {anchors['nested_concurrent_admission_headroom_usd']}; cautious consumption plus headroom: "
-        f"USD {anchors['nested_cautious_consumption_plus_admission_headroom_usd']}. This is a planning amount, not guaranteed spend or an implicit authorization.",
+    lines += ["Nested admission headroom: not requested because nested acquisition is disabled. Historical archive availability is a prerequisite, not a spending authorization.",
         "Shared evidence and frequency tables use reversible JSON dictionaries; references are expanded in tests without dropping information.",
         "BLIND receives the same frequency and sampling information, so this experiment tests explicit uncertainty feedback, not exclusive access to that information.", ""]
     atomic(workspace / "report.md", "\n".join(lines).encode())
     commands = r'''# Execute from the repository root. No live command below runs without explicit budgets.
 $py = '.\.venv\Scripts\python.exe'
-$prep = 'results/phase2_aoe/hard-sese-preparation-v4'
-$out = 'results/phase2_aoe/hard-sese-live-v1'
-& $py -B -m pytest -q tests/deepread_uq/test_semantic_entropy.py tests/evaluation/test_final_answer_evaluation.py
-& $py -B -m deepreadUQ.main_UQ sese prepare --workspace $prep
-& $py -B -m deepreadUQ.main_UQ sese offline --workspace $prep --output-root $out
-& $py -B -m deepreadUQ.main_UQ sese alignment --historical --workspace $prep --output-root $out
+$prep = 'results/phase2_aoe/hard-sese-preparation-v5'
+$out = 'results/phase2_aoe/hard-sese-live-v2'
+# Historical nested archives are already frozen; do not run nested acquisition or new generation.
+& $py -B -m deepreadUQ.main_UQ sese alignment --workspace $prep --output-root $out
 & $py -B -m deepreadUQ.main_UQ sese preflight --workspace $prep --output-root $out
 
-# Launch ONE phase at a time after reviewing its preflight. Choices are nested, verification, refinement, association, judge.
+# Launch ONE enabled phase at a time after reviewing its preflight: verification, refinement, association, judge.
 # $hash = (Get-Content "$prep/plan.json" -Raw | ConvertFrom-Json).plan_sha256
 # $campaign = Read-Host 'Approved NEW cumulative campaign ceiling USD'
 # $phase = Read-Host 'Phase to launch'
 # $cap = Read-Host 'Approved cumulative phase ceiling USD'
 # & $py -B -m deepreadUQ.main_UQ sese run --phase $phase --live --workspace $prep --output-root $out --approve-plan $hash --max-cost-usd $cap --campaign-max-cost-usd $campaign
 
-# After nested acquisition, prepare the 24-query alignment before verification.
-# & $py -B -m deepreadUQ.main_UQ sese alignment --workspace $prep --output-root $out
 # After verification, inspect frozen classes and prepare equal refinement payloads.
 # & $py -B -m deepreadUQ.main_UQ sese packets --workspace $prep --output-root $out
 # After refinement, prepare the final-answer-only judge and optional frozen-class association.
@@ -1089,9 +1112,13 @@ def main(argv=None):
             else:
                 if not args.phase or args.live == args.simulate:
                     raise ValueError("run/resume requires a phase and exactly one of --live or --simulate")
+                if args.phase == "nested" and plan.get("config", {}).get("historical_nested_reuse"):
+                    raise ValueError("nested acquisition is disabled for this Hard SeSE-only campaign; use the frozen historical DR-UQ archive")
                 if args.historical and args.phase != "verification":
                     raise ValueError("historical live/simulated execution is supported only for development equivalence verification")
-                if args.phase != "nested" and not args.historical and load(root / "nested/archive.json")["live"] != args.live:
+                if (args.phase != "nested" and not args.historical and
+                    not plan.get("config", {}).get("historical_nested_reuse") and
+                    load(root / "nested/archive.json")["live"] != args.live):
                     raise ValueError("live and simulated phases cannot share a nested archive or output root")
                 if args.live:
                     with spending(root, plan, args) as budget:

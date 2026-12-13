@@ -353,7 +353,7 @@ def frozen_assignment(value, scope, kind, alignment, query, schema, config, deci
     if matches:
         return None, "ambiguous"
     if unresolved:
-        return None, "technical_unresolved" if "technical_unresolved" in unresolved else "insufficient_verification"
+        return None, "technical_unresolved" if "technical_unresolved" in unresolved else "provider_refusal" if "provider_refusal" in unresolved else "insufficient_verification"
     return None, "unseen"
 
 

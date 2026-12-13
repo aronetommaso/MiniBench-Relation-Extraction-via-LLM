@@ -274,10 +274,10 @@ earlier campaign artifacts. Standard STOP remains available; `adaptive_stop` is 
 
 ```powershell
 $py = '.\.venv\Scripts\python.exe'
-$prep = 'results/phase2_aoe/decisions-bms3-preparation-v3'
+$prep = 'results/phase2_aoe/decisions-bms3-preparation-v5'
 & $py -B -m deepreadUQ.main_UQ decisions prepare --workspace $prep
 & $py -B -m deepreadUQ.main_UQ decisions preflight --workspace $prep
-& $py -B -m deepreadUQ.main_UQ decisions simulate-all --workspace $prep --output-root results/phase2_aoe/decisions-bms3-simulation-v3
+& $py -B -m deepreadUQ.main_UQ decisions simulate-all --workspace $prep --output-root results/phase2_aoe/decisions-bms3-simulation-v5
 ```
 
 Read `methodology.md`, `report.md`, `preflight.json`, `instances.json` and
@@ -296,3 +296,9 @@ human review. A simulation cannot authorize the live pilot.
 `offline_fixture` for separate ablations. Primary-backend changes require a new
 frozen plan. Decisions probabilities authorize conservative merges or select fixed
 semantic grades; they do not replace nested empirical frequencies or official F1.
+
+The v4 preparation adds a separately authorized `provider-smoke` before bulk annotation.
+It reuses three planned non-audit inferences, validates raw SDK/provider receipts and
+reconciles usage; the 48-case blind audit is frozen before all Luna outputs. Packing
+gates also compare .95 merge authorization, and full-table gates cover both semantic
+Row F1 and Cell F1. Provider refusals are persisted without automatic retry.

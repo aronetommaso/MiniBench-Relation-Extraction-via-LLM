@@ -89,7 +89,7 @@ class Correctness:
         chosen = {}
         for side, spec in zip(("gold", "prediction"), specs, strict=True):
             receipt = self.cache.get(spec)
-            if not receipt or receipt["selected_class"] == "not_established":
+            if not receipt or receipt.get("status")!="valid" or receipt["selected_class"] == "not_established":
                 return None
             chosen[side] = candidates[side][receipt["selected_class"]]
         a, b = [exact_part(context[side], chosen[side]) for side in ("gold", "prediction")]
@@ -125,14 +125,14 @@ class Correctness:
         if dispatch:
             self.cache.compare_all([*specs, review])
         overall = self.cache.get(review)
-        if not overall:
+        if not overall or overall.get("status")!="valid":
             return None
         if overall["selected_class"] == "material_conflict":
             return {"backend": "decisions", "verdict": "contradictory", "rule": "material_conflict", "credit": 0}
         edges = {}
         for pair, spec in zip(pairs, specs, strict=True):
             result = self.cache.get(spec)
-            if not result:
+            if not result or result.get("status")!="valid":
                 return None
             if result["selected_class"] == "equivalent":
                 edges[pair] = 1
@@ -189,6 +189,7 @@ def frozen_assignment_audit(graph, alignment, decisions):
         if record is None:
             dependencies={value[1] for value in entities.values()}
             if "technical_unresolved" in dependencies:status="technical_unresolved"
+            elif "provider_refusal" in dependencies:status="provider_refusal"
             elif "insufficient_verification" in dependencies:status="insufficient_verification"
         cells=[]
         for index,row in enumerate(entry["rows"]):

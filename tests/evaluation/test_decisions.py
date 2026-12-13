@@ -49,7 +49,7 @@ def test_choice_ids_and_distribution_validation():
         lambda a:a["probabilities"].pop(),lambda a:a["probabilities"].append(a["probabilities"][0])):
         a=answer(q,"minor_omission");edit(a)
         with pytest.raises(ValueError):parse(a,q)
-    assert parse({"name":q["question_id"],"type":"refusal"},q)["status"]=="technical_unresolved"
+    assert parse({"name":q["question_id"],"type":"refusal"},q)["status"]=="refused"
 
 
 def test_predicate_and_score_are_diagnostic_only():

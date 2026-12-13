@@ -18,10 +18,10 @@ from .campaign import committed
 from .sampling import graph_path, save_sample, synthetic_table, get_client, response_status
 from .reliability import selection
 
-VERSION = "aoe-decisions-bms3-v1"
-DEFAULT = OUTPUT / "decisions-bms3-preparation-v3"
-LIVE = OUTPUT / "decisions-bms3-live-v1"
-PHASES = ("annotations", "validation-verifier", "validation-judge", "validation-packing", "validation-tables",
+VERSION = "aoe-decisions-bms3-v2"
+DEFAULT = OUTPUT / "decisions-bms3-preparation-v5"
+LIVE = OUTPUT / "decisions-bms3-live-v2"
+PHASES = ("provider-smoke", "annotations", "validation-verifier", "validation-judge", "validation-packing", "validation-tables",
           "bms1-development", "bms3-development", "bms3-comparison", "development-comparison", "nested-finalization", "verification",
           "association", "refinement", "judge", "deepread-benchmark")
 REALTIME = {"bms1-development": ("DR-UQ", "pilot", "development_ids"),
@@ -54,6 +54,11 @@ def prepare(workspace):
         "preliminary": PRELIMINARY, "definitive": DEFINITIVE, "decisions_pricing": PRICES,
         "generative_batch_pricing_date": "2026-12-13", "operational_question_batch": 8, "generative_batch_requests": 25,
         "consumption_target_usd": "20", "budget_authorized": False,
+        "validation_revision":{"blind_assignment":"48 fixed cases, seed42, before any Luna outputs including smoke",
+            "packing":"argmax and merge agreement >=.99; zero available-reference false merges; threshold .95",
+            "tables":"separate row and cell gates at the previously agreed thresholds",
+            "critical_human_errors":0,"definitive_interval":"Wilson diagnostic plus query-cluster bootstrap",
+            "smoke":"one existing Terra annotation and two existing Decisions questions outside the blind assignment; separate authorization"},
         "control_reuse": {"path": None, "reason": "Available BMS-1 development archive is legacy/4096, not reliability-v1/8192."},
         "deepread": {"condition": "DR-BASE", "retriever": "vector", "retrieval_top_k": 2, "max_policy_calls": 10,
             "max_input_tokens": 120000, "max_policy_input_tokens": 250000, "max_output_tokens": 16384,
@@ -85,6 +90,11 @@ def prepare(workspace):
         save(workspace / "equivalence-pack.json", pack, immutable=True)
         save(workspace / "judge-pack.json", judge, immutable=True)
         save(workspace / "human-audit-template.json", audit_template(pack, judge), immutable=True)
+        excluded={r["case_id"] for r in audit_template(pack,judge)}
+        candidate=min((c for c in pack["cases"] if c["case_id"] not in excluded and c["partition"]=="calibration" and c["kind"]=="entity"),key=lambda c:c["case_id"])
+        example=min((c for c in judge["cases"] if c["case_id"] not in excluded and c["path"]=="text"),key=lambda c:c["case_id"])
+        save(workspace/"smoke.json",{"annotation_case":candidate["case_id"],"verifier_case":candidate["case_id"],"judge_case":example["case_id"],
+            "outside_blind_assignment":True,"annotation_logical_requests":1,"decisions_questions":2,"maximum_known_response_attempts":2},immutable=True)
         save(workspace / "extended-human-audit-template.json", audit_template(pack, judge, full=True), immutable=True)
         save(workspace / "instances.json", [{"instance": r["record_id"], "cohort": cohort, "task": r["task"]}
             for cohort, split, ids in (("development", "pilot", plan["development_ids"]), ("comparison", "test", plan["comparison_ids"]))
@@ -92,7 +102,7 @@ def prepare(workspace):
         write_docs(workspace, plan)
         save(workspace/"preparation-binding.json",{"plan_sha256":plan["plan_sha256"],"artifacts":{
             name:digest_bytes((workspace/name).read_bytes()) for name in ("bms1.json","bms3.json","deepread.json","freeze.json",
-                "deepread-freeze.json","prompts.json","equivalence-pack.json","judge-pack.json","human-audit-template.json","extended-human-audit-template.json","instances.json")}},immutable=True)
+                "deepread-freeze.json","prompts.json","equivalence-pack.json","judge-pack.json","human-audit-template.json","extended-human-audit-template.json","instances.json","smoke.json")}},immutable=True)
         economics=preflight(plan,workspace,workspace/"economic-preflight")
         save(workspace/"preflight.json",economics,immutable=True)
         md=(workspace/"report.md").read_text(encoding="utf-8")
@@ -142,6 +152,8 @@ def status(root):
                 rows.extend(dict(r) for r in db.db.execute("SELECT stage,state,COUNT(*) AS count,SUM(spent) AS spent,SUM(reserved) AS reserved FROM attempts GROUP BY stage,state"))
         if rows:attempts[phase]=rows
     return {"commitments_usd": costs, "total_committed_usd": str(sum(map(Decimal, costs.values()))),
+        "semantic_phase_status":{phase:({k:v for k,v in load(root/phase/"progress.json").items() if k in {"complete","states","planned","automatically_retryable"}}
+            if (root/phase/"progress.json").exists() else {"complete":False,"status":"not_started"}) for phase in ("verification","association")},
         "attempts_nanodollars":attempts,
         "batch_jobs":{phase:dict(Counter(load(p)["state"] for p in (root/phase/"jobs").glob("*.json"))) for phase in ("annotations","nested-finalization","refinement")},
         "unknown_reservations_preserved": True,
@@ -188,6 +200,99 @@ def sdk_client(model):
     return OpenAI(api_key=key, base_url=API_URLS["openai"], max_retries=0, timeout=120)
 
 
+def freeze_blind_assignment(plan,workspace,root):
+    expected=load(workspace/"human-audit-template.json")
+    if len(expected)!=48 or len({r["case_id"] for r in expected})!=48:
+        raise ValueError("invalid frozen blind assignment")
+    binding=root/"audit-assignment-binding.json"
+    if not binding.exists():
+        from evaluation.aoe_study.judge import Ledger as JudgeLedger
+        for path in [*root.glob("*/comparisons.sqlite3"),*root.glob("*/*/comparisons.sqlite3")]:
+            with JudgeLedger(path,read_only=True) as db:
+                if db.db.execute("SELECT 1 FROM attempts WHERE stage='decisions' LIMIT 1").fetchone():
+                    raise ValueError("cannot freeze the blind audit retroactively after Luna dispatch")
+                if db.db.execute("SELECT 1 FROM sqlite_master WHERE name='decision_answers'").fetchone() and db.db.execute("SELECT 1 FROM decision_answers LIMIT 1").fetchone():
+                    raise ValueError("cannot freeze the blind audit after importing Luna outputs")
+    save(root/"human-audit-assignment.json",expected,immutable=True)
+    save(binding,{"plan_sha256":plan["plan_sha256"],"assignment_sha256":fingerprint(expected),"luna_dispatches_at_freeze":0,
+        "selection":"fixed at preparation, before any Luna outputs including provider smoke"},immutable=True)
+    return expected
+
+
+def require_smoke(plan,root):
+    path=root/"provider-smoke/completion.json"
+    if not path.exists():raise ValueError("complete the separately authorized provider-smoke before the 270 annotations")
+    result=load(path)
+    if not result.get("complete") or not result.get("live") or result.get("plan_sha256")!=plan["plan_sha256"]:
+        raise ValueError("provider smoke is not a completed live contract check for this plan")
+
+
+def provider_smoke(plan,workspace,root,budget,*,live):
+    """One existing Terra Batch annotation and two existing Decisions questions."""
+    from evaluation.decisions.adapters import annotation_request
+    from evaluation.decisions.protocol import question
+    from evaluation.decisions.client import DecisionCache,OpenAITransport
+    from experiments.batch_api import output_text
+    assignment=freeze_blind_assignment(plan,workspace,root)
+    spec=load(workspace/"smoke.json")
+    if {spec[k] for k in ("annotation_case","verifier_case","judge_case")} & {r["case_id"] for r in assignment}:
+        raise ValueError("provider smoke must not expose a blind human audit case")
+    eq={c["case_id"]:c for c in load(workspace/"equivalence-pack.json")["cases"]}
+    jp={c["case_id"]:c for c in load(workspace/"judge-pack.json")["cases"]}
+    item={"slot":spec["annotation_case"],"body":annotation_request(eq[spec["annotation_case"]]["context"])}
+    def valid(key,receipt):
+        try:
+            value=strict_json(output_text(receipt))
+            return (receipt.get("status")=="completed" and set(value)=={"label","rationale"} and value["label"] in {"equivalent","related","distinct"}
+                and isinstance(value["rationale"],str) and len(value["rationale"])<=160)
+        except (ValueError,TypeError):return False
+    def remaining(current):
+        if not live:return None
+        other=sum((core.sql_commitment(root/"provider-smoke"/name/"comparisons.sqlite3")
+            for name in ("responses","verifier","judge") if name!=current),Decimal(0))
+        return str(Decimal(budget)-other)
+    result=batch_run(plan,root,"provider-smoke/responses",[item],remaining("responses"),live,
+        lambda key,body:json.dumps({"label":"related","rationale":"Offline contract fixture."}),valid)
+    receipt=result[item["slot"]]
+    checks={"responses_batch":bool(receipt and valid(item["slot"],receipt) and receipt.get("id") and receipt.get("batch_request_id")
+        and list((root/"provider-smoke/responses/receipts").glob("*.jsonl"))),"verifier_decisions":False,"judge_decisions":False}
+    observed={}
+    def usage_fields(name,usage):
+        detail=usage.get("input_tokens_details") or {}
+        fields={"input_tokens":usage.get("input_tokens"),"output_tokens":usage.get("output_tokens"),
+            "cached_tokens":detail.get("cached_tokens"),"cache_write_tokens":detail.get("cache_write_tokens")}
+        observed[name]=fields
+        return all(type(v)is int and v>=0 for v in fields.values()) and fields["cached_tokens"]+fields["cache_write_tokens"]<=fields["input_tokens"]
+    checks["responses_batch"]=checks["responses_batch"] and usage_fields("responses_batch",(receipt or {}).get("usage",{}))
+    if checks["responses_batch"]:
+        for role,context,purpose,namespace in (
+            ("verifier",eq[spec["verifier_case"]]["context"],eq[spec["verifier_case"]]["kind"],"sese-equivalence-decisions-v1"),
+            ("judge",jp[spec["judge_case"]]["context"],"text","aoe-correctness-decisions-v1")):
+            cache,client=decision_cache(plan,root,"provider-smoke/"+role,remaining(role),live)
+            try:
+                q=question(context,purpose,namespace=namespace)
+                if not live:fixtures_for(cache,[q])
+                cache.compare_all([q])
+                answer=cache.get(q)
+                checks[role+"_decisions"]=bool(answer and answer.get("status")=="valid" and answer["receipt"].get("request_id")
+                    and usage_fields(role,answer["receipt"]["usage"]))
+                save(root/"provider-smoke"/role/"progress.json",cache.progress([q]))
+            finally:
+                cache.close()
+                if client:client.close()
+            if not checks[role+"_decisions"]:break
+    exposure=phase_cost(root,"provider-smoke")
+    result={"plan_sha256":plan["plan_sha256"],"live":live,"complete":all(checks.values()),"checks":checks,
+        "observed_usage_fields":observed,
+        "committed_usd":str(exposure),"annotation_case":spec["annotation_case"],"verifier_case":spec["verifier_case"],"judge_case":spec["judge_case"],
+        "assignment_sha256":fingerprint(assignment),"blind_audit_cases_exposed":0,
+        "cache_contract":"Input/cache subset types and model identity must reconcile under the frozen pricing; zero hits are allowed, missing fields fail closed.",
+        "receipt_reuse":"Compatible Batch outputs and per-question Decisions receipts are imported by subsequent stages without a new charge."}
+    save(root/"provider-smoke/progress.json",result)
+    if result["complete"]:save(root/"provider-smoke/completion.json",result,immutable=True)
+    return result
+
+
 def explore(plan, workspace, root, phase, budget, *, live):
     from .main_UQ import run
     condition, split, key = REALTIME[phase]
@@ -207,7 +312,7 @@ def sources(root):
     return {"development": root / "bms3-development", "comparison": root / "bms3-comparison"}
 
 
-def batch_run(plan, root, phase, items, budget, live, fixture, validator=None):
+def batch_run(plan, root, phase, items, budget, live, fixture, validator=None, imports=None):
     from experiments.batch_api import BatchQueue, SDKTransport, FixtureBatchTransport
     path = root / phase
     queue = BatchQueue(path, plan["plan_sha256"], simulated=not live)
@@ -216,6 +321,9 @@ def batch_run(plan, root, phase, items, budget, live, fixture, validator=None):
         attempted = {fingerprint([i["slot"],attempt]):i["slot"] for i in items for attempt in (1,2)}
         queue.transport = SDKTransport(client) if client else FixtureBatchTransport(lambda key,body:fixture(attempted[key],body))
         queue.authorize(budget or "1000000")
+        for item in items:
+            for source in imports or []:
+                for attempt in (1,2):queue.import_result(source,fingerprint([item["slot"],attempt]),item["body"])
         queue.collect()
         results = {}
         for attempt in (1,2):
@@ -266,7 +374,10 @@ def annotations(plan, workspace, root, budget, *, live):
                 and v["label"] in {"equivalent","related","distinct"} and isinstance(v["rationale"],str) and len(v["rationale"])<=160)
         except (ValueError,TypeError):
             return False
-    results = batch_run(plan, root, "annotations", items, budget, live, fixture, valid)
+    freeze_blind_assignment(plan,workspace,root)
+    if live:require_smoke(plan,root)
+    results = batch_run(plan, root, "annotations", items, budget, live, fixture, valid,
+        imports=[root/"provider-smoke/responses/comparisons.sqlite3"])
     output = {}
     for key, receipt in results.items():
         if not receipt or receipt.get("status") != "completed":
@@ -279,9 +390,6 @@ def annotations(plan, workspace, root, budget, *, live):
         except (ValueError, KeyError, TypeError):
             continue
     save(root / "annotations/labels.json", output)
-    if len(output)==270:
-        from evaluation.decisions.validation import audit_template
-        save(root / "human-audit-assignment.json", audit_template(pack,load(workspace / "judge-pack.json"),output),immutable=True)
     return {"completed": len(output), "planned": 270, "reference_type": "synthetic_provisional"}
 
 
@@ -365,6 +473,14 @@ def decision_cache(plan, root, phase, budget, live):
     client = sdk_client("gpt-6-luna") if live else None
     cache.transport = OpenAITransport(client) if client else None
     cache.authorize(budget or "1000000")
+    role="verifier" if phase in {"validation-verifier","verification"} else "judge" if phase in {"validation-judge","validation-tables","development-comparison","judge"} else None
+    if role:
+        cache.import_from(root/"provider-smoke"/role/"comparisons.sqlite3",
+            "sese-equivalence-decisions-v1" if role=="verifier" else "aoe-correctness-decisions-v1")
+    if phase=="verification":
+        # A compatible validation receipt, including a refusal, is not a new
+        # operational inference. Never re-ask a refused question in another scope.
+        cache.import_from(root/"validation-verifier/comparisons.sqlite3","sese-equivalence-decisions-v1")
     return cache, client
 
 
@@ -381,6 +497,7 @@ def fixtures_for(cache, specs, labels=None):
 
 def verifier(plan, root, budget, *, live):
     from evaluation.decisions.adapters import equivalence
+    from evaluation.decisions.protocol import question
     cache, client = decision_cache(plan, root, "verification", budget, live)
     decisions = {}
     try:
@@ -393,8 +510,13 @@ def verifier(plan, root, budget, *, live):
             for _ in range(2):
                 decisions.update(equivalence(contexts, cache, threshold=.95))
         save(root / "verification/decisions.json", decisions)
-        binding = core.align(plan, root, decisions=decisions)
-        save(root / "verification/completion.json", {"alignment_sha256": fingerprint(binding), "backend": "decisions", "threshold": .95})
+        binding = core.align(plan, root, decisions=decisions,publish=False)
+        progress=cache.progress([question(c,c["kind"]) for c in binding["requests"].values()])
+        save(root/"verification/progress.json",progress)
+        if progress["complete"]:
+            binding=core.align(plan,root,decisions=decisions)
+            save(root / "verification/completion.json", {"alignment_sha256": fingerprint(binding), "backend": "decisions", "threshold": .95,"complete":True},immutable=True)
+        return {"verification":progress["states"],"complete":progress["complete"],"automatically_retryable":progress["automatically_retryable"]}
     finally:
         cache.close()
         if client:
@@ -404,6 +526,11 @@ def verifier(plan, root, budget, *, live):
 def refinement(plan, root, budget, *, live):
     from .refinement import parse_refinement
     from experiments.batch_api import output_text
+    if (not (root/"verification/completion.json").exists() or not load(root/"verification/completion.json").get("complete")
+        or not (root/"verification/progress.json").exists() or not load(root/"verification/progress.json").get("complete")):
+        raise ValueError("semantic alignment is incomplete; recover or resolve its pending comparisons before refinement")
+    if load(root/"verification/completion.json")["alignment_sha256"]!=fingerprint(core.active_alignment(plan,root)):
+        raise ValueError("semantic completion marker refers to a different alignment")
     packets = load(root / "refinement-packets.json") if (root / "refinement-packets.json").exists() else core.prepare_packets(plan, root)
     if packets["alignment_sha256"] != fingerprint(core.active_alignment(plan, root)):
         raise ValueError("frozen refinement classes changed")
@@ -587,7 +714,12 @@ def association(plan, root, budget, *, live):
             for _ in range(2):
                 decisions.update(equivalence(contexts, cache, association=True))
             save(root / "association/decisions.json", decisions)
-        save(root / "association/binding.json", {"alignment_sha256": fingerprint(binding), "classes_modified": False})
+        requested,_=core.association_requests(binding,slots,decisions)
+        progress=cache.progress([question(c,c["kind"],namespace="sese-target-association-decisions-v1") for c in requested.values()])
+        save(root/"association/progress.json",progress)
+        save(root / "association/binding.json", {"alignment_sha256": fingerprint(binding), "classes_modified": False,"complete":progress["complete"]})
+        if progress["complete"]:
+            save(root/"association/completion.json",{"alignment_sha256":fingerprint(binding),"complete":True},immutable=True)
         audit={}
         for slot in slots:
             if slot["prediction"] is None:continue
@@ -628,6 +760,8 @@ def validate_stage(plan, workspace, root, phase, budget, *, live, reviews=None):
     from evaluation.decisions.validation import evaluate_references
     if phase == "annotations":
         return annotations(plan, workspace, root, budget, live=live)
+    freeze_blind_assignment(plan,workspace,root)
+    if live:require_smoke(plan,root)
     if live and (not (root / "annotations/labels.json").exists() or len(load(root / "annotations/labels.json"))!=270):
         raise ValueError("complete all 270 independent synthetic annotations before verifier/judge validation")
     eq = load(workspace / "equivalence-pack.json")
@@ -674,12 +808,36 @@ def validation_report(workspace,root,*,reviews=None,live=False):
     def completed(p):
         f = root / p / "results.json"
         return load(f) if f.exists() else {}
+    expected=load(workspace/"human-audit-template.json") if (workspace/"human-audit-template.json").exists() else None
+    assignment_valid=bool(expected and (root/"human-audit-assignment.json").exists() and load(root/"human-audit-assignment.json")==expected
+        and (root/"audit-assignment-binding.json").exists() and load(root/"audit-assignment-binding.json")["assignment_sha256"]==fingerprint(expected)
+        and load(root/"audit-assignment-binding.json").get("luna_dispatches_at_freeze")==0
+        and (workspace/"plan.json").exists() and load(root/"audit-assignment-binding.json")["plan_sha256"]==load(workspace/"plan.json")["plan_sha256"])
     report = evaluate_references(eq, jp, annotations_data, completed("validation-verifier"), completed("validation-judge"),
-        reviewed, simulated=not live, table_diagnostics=completed("validation-tables"))
+        reviewed, simulated=not live, table_diagnostics=completed("validation-tables"),assignment=expected)
+    report["preliminary_checks"]["frozen_blind_assignment"]=assignment_valid
     if reviews:
         save(root / "audit" / (fingerprint(reviewed)+".json"),reviewed,immutable=True)
         save(root / "human-reviews.json",reviewed)
+        assigned={r["case_id"] for r in expected or []}
+        save(root/"human-reviews-initial.json",[r for r in reviewed if r["case_id"] in assigned])
+        save(root/"human-reviews-additional.json",[r for r in reviewed if r["case_id"] not in assigned])
     packing = completed("validation-packing")
+    # Human labels may arrive after paid packing trials. Re-score their frozen
+    # answers offline so later adverse reviews cannot be hidden by stale metrics.
+    reference_path=root/"validation-packing/size-1-order-0/answers.json"
+    if packing.get("records") and reference_path.exists():
+        from evaluation.decisions.protocol import question
+        from evaluation.decisions.validation import packing_comparison,packing_eligible
+        reference=load(reference_path)
+        labels={question(c["context"],c["kind"])["question_id"]:annotations_data[c["case_id"]]["label"] for c in eq["cases"] if c["case_id"] in annotations_data}
+        humans={r["case_id"]:r["human_label"] for r in reviewed if r.get("suite")=="equivalence" and r.get("review_status")=="verified"}
+        human_labels={question(c["context"],c["kind"])["question_id"]:humans[c["case_id"]] for c in eq["cases"] if c["case_id"] in humans}
+        for row in packing["records"]:
+            path=root/"validation-packing"/f"size-{row['requested_size']}-order-{row['order']}"/"answers.json"
+            row.update(packing_comparison(reference,load(path),labels,human_labels))
+        packing["eligible"]=packing_eligible(packing["records"],len(reference)) and not packing["simulated"]
+        save(root/"validation-packing/results.json",packing)
     report["preliminary_checks"]["packing_audited"] = bool(packing.get("eligible"))
     report["exploratory_eligible"] = all(report["preliminary_checks"].values())
     report["definitive_validated"] = report["definitive_validated"] and report["exploratory_eligible"]
@@ -709,33 +867,31 @@ def validation_tables(plan, workspace, root, cache, live):
             collect_question_fixtures(adapter, list(wanted.values()))
         adapter.compare_all(list(wanted.values()))
     historical = load(OUTPUT / "expanded-refinement-semantic-audit-v2/overlay-review/report.json")
-    errors, cases, outcomes, pairs = [], set(), {}, []
+    outcomes={}
     for slot,table,*_ in entries:
         value = accepted(table,adapter.get,slot["slot"])
         outcomes[slot["slot"]] = value
-        old = historical["tables"][slot["slot"]]
-        if value["status"] == "scored" and value["fixed"]["lower"]["f1"] is not None and old["semantic_cell"]["lower"]["f1"] is not None:
-            errors.append(abs(value["fixed"]["lower"]["f1"] - old["semantic_cell"]["lower"]["f1"]))
-            pairs.append((value["fixed"]["lower"]["f1"],old["semantic_cell"]["lower"]["f1"]))
-            cases.add(slot["record"]["record_id"])
     save(root / "validation-tables/tables.json", outcomes)
-    from evaluation.final_answer_metrics import correlation
-    rank_correlation=correlation(*zip(*pairs)) if len(pairs)>1 else None
-    return {"completed": len(errors), "planned": len(entries), "queries": len(cases),
-            "mean_absolute_f1_difference": sum(errors)/len(errors) if errors else None,
-            "max_absolute_f1_difference":max(errors) if errors else None,"rank_correlation":rank_correlation,
-            "simulated": not live}
+    from evaluation.decisions.validation import table_comparison
+    return {**table_comparison(entries,outcomes,historical),"simulated":not live}
 
 
 def packing_audit(plan, workspace, root, budget, live):
     from evaluation.decisions.client import DecisionCache, OpenAITransport
     from evaluation.decisions.protocol import question
+    from evaluation.decisions.validation import packing_comparison,packing_eligible
     pack = load(workspace / "equivalence-pack.json")
     groups = {}
     for case in pack["cases"]:
         key = fingerprint([case["context"]["query"], case["kind"]])
         groups.setdefault(key, []).append(question(case["context"], case["kind"]))
     chosen = max(groups.values(), key=len)[:64]
+    annotations_data=load(root/"annotations/labels.json") if (root/"annotations/labels.json").exists() else {}
+    labels={question(c["context"],c["kind"])["question_id"]:annotations_data[c["case_id"]]["label"]
+        for c in pack["cases"] if c["case_id"] in annotations_data}
+    reviews=load(root/"human-reviews.json") if (root/"human-reviews.json").exists() else []
+    reviewed={r["case_id"]:r["human_label"] for r in reviews if r.get("suite")=="equivalence" and r.get("review_status")=="verified" and r.get("reviewer")}
+    human_labels={question(c["context"],c["kind"])["question_id"]:reviewed[c["case_id"]] for c in pack["cases"] if c["case_id"] in reviewed}
     client = sdk_client("gpt-6-luna") if live else None
     rows, reference = [], None
     try:
@@ -757,21 +913,22 @@ def packing_audit(plan, workspace, root, budget, live):
                     result = {s["question_id"]: c.get(s) for s in specs}
                     if reference is None:
                         reference = result
-                    common = [k for k in result if result[k] and reference.get(k)]
-                    agreement = sum(result[k]["selected_class"]==reference[k]["selected_class"] for k in common)/len(common) if common else None
+                    comparison=packing_comparison(reference,result,labels,human_labels)
+                    common=comparison["support"]
                     usages=[strict_json(r[0]) for r in c.ledger.db.execute("SELECT receipt FROM attempts WHERE stage='decisions' AND receipt IS NOT NULL")]
                     tokens=sum(r.get("usage",{}).get("input_tokens",0) for r in usages)
                     latency=sum(r[0] for r in c.ledger.db.execute("SELECT elapsed FROM attempts WHERE stage='decisions'"))
-                    rows.append({"requested_size":size,"order":order,"questions":len(specs),"support":len(common),
-                        "requests":len(usages),"input_tokens":tokens,"tokens_per_decision":tokens/len(common) if common else None,
+                    rows.append({"requested_size":size,"order":order,"questions":len(specs),**comparison,
+                        "requests":len(usages),"input_tokens":tokens,"tokens_per_decision":tokens/common if common else None,
                         "elapsed_seconds":latency,"committed_usd":str(core.sql_commitment(path/"comparisons.sqlite3")),
-                        "agreement":agreement,"achievable_size":min(size,len(specs)),"simulated":not live})
+                        "achievable_size":min(size,len(specs)),"simulated":not live})
+                    save(path/"answers.json",result)
                 finally:
                     c.close()
     finally:
         if client:
             client.close()
-    eligible = bool(rows) and all(r["support"]==len(chosen) and r["agreement"]>=.99 for r in rows)
+    eligible = packing_eligible(rows,len(chosen))
     return {"records":rows,"eligible":eligible and live,"simulated":not live,
             "note":"Audit trials bypass operational caches intentionally; sizes above available shared-context support are reported, not padded."}
 
@@ -851,6 +1008,29 @@ def preflight(plan, workspace, root):
         finally:c.close()
     rates["validation"]["verifier_transport"]=estimate_decisions(eq_specs)
     rates["validation"]["judge_transport"]=estimate_decisions(judge_specs)
+    smoke=load(workspace/"smoke.json")
+    eq_case=next(c for c in pack["cases"] if c["case_id"]==smoke["verifier_case"])
+    judge_case=next(c for c in load(workspace/"judge-pack.json")["cases"] if c["case_id"]==smoke["judge_case"])
+    smoke_questions=[question(eq_case["context"],eq_case["kind"]),question(judge_case["context"],"text",namespace="aoe-correctness-decisions-v1")]
+    smoke_body=annotation_request(eq_case["context"])
+    smoke_input=(len(canonical(smoke_body))+3)//4
+    rates["provider_smoke"]={"logical_annotation_requests":1,"decisions_questions":2,"initial_paid_inferences":3,
+        "paid_inferences_with_one_known_invalid_retry_upper":6,"responses_batch_jobs_first_attempt":1,
+        "provider_control_calls":"one count, one upload, one Batch create, at least one poll and one output retrieval; more polls are possible",
+        "annotation_operational_usd":str((Decimal(smoke_input)*Decimal('.50')+512*Decimal('2.5'))/1000000),
+        "annotation_full_output_write_scenario_usd":str((Decimal(smoke_input)*Decimal('.625')+2048*Decimal('2.5'))/1000000),
+        "decisions_transport":estimate_decisions(smoke_questions),"admission_per_decisions_request_usd":str(Decimal(reservation())/1000000000),
+        "suggested_separate_cumulative_ceiling_usd":"0.60","authorized":False,
+        "remaining_annotations_after_compatible_reuse":269,"remaining_validation_verifier_questions":269,
+        "remaining_judge_validation_cases":len(load(workspace/"judge-pack.json")["cases"])-1,
+        "budget_note":"Separate scope inside the same cumulative campaign ceiling; receipts are subsets of the existing plan, so do not add their charges twice to campaign scenarios.",
+        "exposed_blind_assignment_cases":0,"selection":smoke}
+    smoke_ids={q["question_id"] for q in smoke_questions}
+    bulk_eq=estimate_decisions([q for q in eq_specs if q["question_id"] not in smoke_ids])
+    bulk_judge=estimate_decisions([q for q in judge_specs if q["question_id"] not in smoke_ids])
+    splitting_delta=Decimal(bulk_eq["uncached_usd"])+Decimal(bulk_judge["uncached_usd"])+Decimal(rates["provider_smoke"]["decisions_transport"]["uncached_usd"])-Decimal(rates["validation"]["verifier_transport"]["uncached_usd"])-Decimal(rates["validation"]["judge_transport"]["uncached_usd"])
+    rates["provider_smoke"].update(bulk_validation_verifier=bulk_eq,bulk_validation_judge=bulk_judge,
+        incremental_validation_input_splitting_usd=str(splitting_delta),annotation_first_batch_jobs_including_smoke=12)
     # Packing intentionally repeats exact questions under separate trial identities.
     groups=defaultdict(list)
     for spec in eq_specs:groups[fingerprint([spec["context"]["query"],spec["purpose"]])].append(spec)
@@ -871,7 +1051,7 @@ def preflight(plan, workspace, root):
     tables_proxy=Decimal(rates["validation"]["judge_transport"]["uncached_usd"])*2
     validation_proxy=(Decimal(rates["validation"]["verifier_transport"]["uncached_usd"])
         +Decimal(rates["validation"]["judge_transport"]["uncached_usd"])
-        +Decimal(rates["validation"]["packing"]["uncached_usd"])+tables_proxy)
+        +Decimal(rates["validation"]["packing"]["uncached_usd"])+tables_proxy+splitting_delta)
     rates["decisions"].update({"historical_development_verifier":verifier_reference,
         "verification_24_proxy_usd":str(verification_proxy),"association_proxy_usd":str(association_proxy),
         "final_judge_2067_questions_1500_tokens_proxy_usd":str(judge_proxy),
@@ -941,8 +1121,9 @@ def preflight(plan, workspace, root):
                 if path.exists():
                     for namespace in {s["namespace"] for s in unique.values()}:cache.import_from(path,namespace)
                 pending=[s for s in unique.values() if cache.get(s) is None]
+                cache_refusals=sum((cache.get(s) or {}).get("status")=="refused" for s in unique.values())
             finally:cache.close()
-        return {"complete_cache_hits":len(unique)-len(pending),"potential_missing_questions":len(pending),
+        return {"complete_cache_hits":len(unique)-len(pending)-cache_refusals,"terminal_refusals":cache_refusals,"potential_missing_questions":len(pending),
             "transport":estimate_decisions(pending) if pending else {"unique_questions":0,"requests_estimate":0,"uncached_usd":"0"},
             "note":"Potential inventory includes conditional row/cell work. Unknown-delivery and exhausted-retry records require review, never automatic resubmission."}
     if (root/"nested/archive.json").exists():
@@ -1037,11 +1218,14 @@ def report(plan, workspace, root):
     data["condition_display_names"] = {"DR-UQ":"DR-UQ-BMS3", **{a:a+"-BMS3" for a in core.ARMS}}
     data["resources"] = status(root)
     data["accounting"] = data["resources"]
+    data["campaign_complete"]=bool(len(slots)==270 and all(v["complete"] for v in data["resources"]["semantic_phase_status"].values())
+        and all(verdicts.get(s["slot"],{}).get("status")=="scored" for s in slots))
     data["benchmark_warning"] = "Native DeepRead uses 10 rounds/16384 output and is not a resource-matched batching ablation."
     data["definitive_validated"] = bool(data["resources"]["validation"] and data["resources"]["validation"]["definitive_validated"])
     save(root / "report/report.json",data)
     render(root / "report",data)
     md=(root/"report/report.md").read_text(encoding="utf-8")
+    md="Campaign status: "+("complete" if data["campaign_complete"] else "incomplete; inspect coverage and semantic-phase progress")+".\n\n"+md
     md+="\n## Independent DeepRead benchmark and BMS controls\n\n"+data["benchmark_warning"]+"\n\n"
     md+="| Cohort | Condition | Queries | Normalized Cell F1 | Semantic Cell F1 | Semantic support |\n|---|---|---:|---:|---:|---:|\n"
     for cohort,arms in performance.items():
@@ -1077,6 +1261,10 @@ The full input billing bound is 1,050,000 tokens. Above 272,000 input tokens, in
 rates double. Output is free. Explicit 30-minute shared-prefix caching is attempted
 only for sufficiently long common prefixes; cache hits are never assumed in budgets.
 
+The packing gate requires at least .99 argmax AND merge-authorization agreement,
+with zero false merges against available human or provisional synthetic references.
+Human-reviewed labels take precedence for the gate; both sources remain separately reported.
+Reports preserve threshold crossings, per-class probability deltas and total variation.
 The .95 merge threshold is fixed before annotation. Sensitivities .8/.9/.95/.99
 are descriptive and never select a favorable threshold after observing comparison
 cohort quality. equivalent is the only merge-authorizing class. Model class,
@@ -1089,7 +1277,10 @@ Correctness is blind to method, arm and UQ. It preserves one-to-one row matching
 and fixed-slot F1. Row choices are identity / identity_conflict /
 identity_not_established. Six textual grades map to fixed 100/75/50/25/0/0 credits.
 The host uses the probability argmax, never .95 thresholding or expected credit
-for official F1. Expected credit is diagnostic only. Numeric paths select exact
+for official F1. Semantic Row F1 and Semantic Cell F1 have separate full-table
+validation gates at the same frozen mean/max/rank thresholds. Any audited false
+identity, accepted material contradiction or incompatible numeric equivalence blocks
+promotion even if mean credit error is small. Expected credit is diagnostic only. Numeric paths select exact
 enumerated spans and scales, then validate Decimal arithmetic offline. Unsupported
 numeric interpretations remain technically unresolved. Lists use deduplicated
 elements and one-to-one matching plus the original partial-credit rule. Receipts
@@ -1110,15 +1301,20 @@ extra numeric/list controls are explicitly synthetic and cannot establish real-c
 reliability. Luna is both generator and judge: model agreement does not rule out
 self-evaluation bias. Cross-generator evidence is currently unavailable.
 
-The initial human assignment contains 36 verifier plus 12 correctness cases. After
-all Terra proposals exist, verifier cases are selected by a fixed stratifier using
-Terra labels, before Luna decisions, with six equivalent and three of each other
-class per verifier kind where available. Deterministic fallback fills sparse strata.
+The initial human assignment contains exactly 36 verifier plus 12 correctness cases,
+selected by a fixed seed42 hash at preparation before any Luna output, including
+provider smoke. Gate reviews must match those exact case IDs, suites and contexts.
+Additional reviews remain separate and cannot replace any missing assigned review.
 Reviewers receive context without Luna probabilities or proposed labels. They fill
 human_label, human_credit (judge only, 0..100), reviewer and review_status=verified.
 The entire extended template is available for a later independent audit. Definite
 methodology freeze additionally needs 180 human holdout and 90 human judge cases,
-precision confidence bounds, recall, kappa and table-rank targets. Simulation and
+precision confidence bounds, recall, kappa and table-rank targets. Wilson is retained
+as an independent-comparison diagnostic; a query-cluster bootstrap is also required
+for definitive precision validation. Development has only six queries (three in the
+query-disjoint validation partition), so clustered intervals are unstable and may
+be degenerate when there are no observed false merges. This additional diagnostic
+never blocks the preliminary exploratory gate. Simulation and
 model agreement alone can never pass. All thresholds are frozen in plan.json.
 
 ## Experimental profile and exclusions
@@ -1149,9 +1345,20 @@ with original LOGO/LOTO, common supports and query-clustered bootstrap retained.
 ## Costs, resume and authorization
 
 All live phases require both a cumulative phase and campaign ceiling and the frozen
-plan hash. One global writer lock prevents simultaneous phase admission. Append-only
+plan hash. Before bulk annotation, provider-smoke performs one existing Terra Batch
+annotation and two existing Decisions questions outside the frozen blind assignment.
+It checks actual request/result envelopes, model identity, input/output/cache usage,
+billing reconciliation and durable receipts. It is separately authorized and must
+complete live before annotations. A fixture smoke never proves a real provider
+contract. No cache-hit rate is guaranteed: zero read/write counts are valid; missing
+required fields or unreconciled responses fail closed. Later phases import exact
+compatible receipts without copying their charges into a second budget scope. One global writer lock prevents simultaneous phase admission. Append-only
 grants allow increases without replacing history. The effective phase ceiling is
 the lesser of its grant and campaign funds after every other phase commitment.
+Refusals are explicit terminal provider decisions, persisted with their raw answer
+and never automatically retried; they do not become semantic distinct/zero-credit
+labels. Recoverable invalid responses and unknown deliveries remain separate.
+An incomplete verifier cannot publish its completion marker or unlock refinement.
 Unknown deliveries and in-flight Batch jobs retain their complete reservations.
 Spent and reserved are never reset by resume. Native benchmark cohorts share one
 scope; the second cohort subtracts the first cohort's exposure. Original historical
@@ -1178,25 +1385,29 @@ funds, preserve its artifacts and use resume with an explicit cumulative increas
     atomic(workspace / "report.md", ("# Decisions/BMS preparation\n\n"
         "No live calls are made by preparation. Frozen plan: `"+plan["plan_sha256"]+"`.\n\n"
         "Terra annotations are synthetic/provisional until independently reviewed. Terra is independent from Luna, not from historical Terra judgments.\n\n"
-        "Human initial audit: 36 verifier and 12 judge cases. Preliminary pilot eligibility and definitive methodology validation are distinct; simulations cannot pass either live gate.\n\n"
+        "Human initial audit: exactly 36 verifier and 12 judge cases, frozen before all Luna outputs. Additional reviews remain separate. Preliminary pilot eligibility and definitive methodology validation are distinct; simulations cannot pass either live gate.\n\n"
         "BMS-3 keeps standard STOP and disables adaptive_stop. BMS-1 development adds 150 slots only if no compatible corrected archive exists. BMS-3 development is acquired once and reused by the 24-query main pilot.\n\n"
         "Native DeepRead: independent 24-query benchmark, 10 rounds, output16384, input120000/total250000, Vector2, embedding150000/64. It is not a matched batching ablation.\n\n"
         "750 possible nested slots, 216 refinement slots, 264 main final targets and six BMS-1 selected controls. Unselected nested outputs are never sent to correctness evaluation.\n\n"
         "Input/cache/output rates are frozen in pricing; Decisions never receives the Responses Batch discount. The 20 USD consumption goal is not an approval or guarantee.\n\n"
-        "See prompts.json, equivalence-pack.json, judge-pack.json, human-audit-template.json and commands.ps1. Run preflight after each artifact-dependent stage before choosing a live ceiling.\n").encode())
+        "Before bulk annotation, run the separately authorized provider-smoke: one existing Terra Batch annotation and two existing Decisions questions outside the blind audit. Successful receipts are reused, leaving 269 new annotations. The offline fixture cannot establish the real provider contract.\n\nSee smoke.json, prompts.json, equivalence-pack.json, judge-pack.json, human-audit-template.json and commands.ps1. Run preflight after each artifact-dependent stage before choosing a live ceiling.\n").encode())
     commands = r'''# Run from repository root. Preparation/status/report/audit never contact providers.
 $py = '.\.venv\Scripts\python.exe'
-$prep = 'results/phase2_aoe/decisions-bms3-preparation-v3'
-$out = 'results/phase2_aoe/decisions-bms3-live-v1'
+$prep = 'results/phase2_aoe/decisions-bms3-preparation-v5'
+$out = 'results/phase2_aoe/decisions-bms3-live-v2'
 & $py -B -m deepreadUQ.main_UQ decisions prepare --workspace $prep
 & $py -B -m deepreadUQ.main_UQ decisions preflight --workspace $prep --output-root $out
 # Full offline simulation uses a separate root and cannot validate the live methodology.
-# & $py -B -m deepreadUQ.main_UQ decisions simulate-all --workspace $prep --output-root results/phase2_aoe/decisions-bms3-simulation-v3
+# & $py -B -m deepreadUQ.main_UQ decisions simulate-all --workspace $prep --output-root results/phase2_aoe/decisions-bms3-simulation-v5
 # Live phases must be launched individually after inspecting their preflight.
-# 1. annotations (Batch): run, then resume until all 270 labels exist.
+# 0. provider-smoke: launch separately with an explicit phase and campaign ceiling.
+#    Resume until its completion.json confirms the real SDK/provider contracts.
+#    Its three paid inferences use existing non-audit cases; compatible receipts are reused.
+# 1. annotations (Batch): run, then resume until all 270 labels exist (269 new after smoke).
 # 2. Copy $out/human-audit-assignment.json to a new human-reviews.json and
 #    fill human_label / human_credit (0..100), reviewer, review_status='verified'.
-#    The 48-case assignment is chosen before observing Luna outputs.
+#    The exact 48-case assignment is frozen at preparation, before any Luna outputs.
+#    Additional reviews are kept separate and cannot replace a missing assigned review.
 # 3. validation-verifier, validation-judge, validation-packing, validation-tables.
 # 4. audit --reviews $reviews (offline). Failed gates block the pilot.
 # 5. bms1-development, bms3-development, nested-finalization (300 slots; resume Batch).
@@ -1215,7 +1426,7 @@ $out = 'results/phase2_aoe/decisions-bms3-live-v1'
 & $py -B -m deepreadUQ.main_UQ decisions status --workspace $prep --output-root $out
 # & $py -B -m deepreadUQ.main_UQ decisions report --workspace $prep --output-root $out
 '''
-    atomic(workspace / "commands.ps1",commands.replace("results/phase2_aoe/decisions-bms3-preparation-v3",workspace.resolve().as_posix()).encode("utf-8-sig"))
+    atomic(workspace / "commands.ps1",commands.replace("results/phase2_aoe/decisions-bms3-preparation-v5",workspace.resolve().as_posix()).encode("utf-8-sig"))
 
 
 def simulate_all(plan,workspace,root):
@@ -1225,6 +1436,7 @@ def simulate_all(plan,workspace,root):
         raise AssertionError("network dispatch forbidden in end-to-end simulation")
     save(root/"mode.json",{"plan_sha256":plan["plan_sha256"],"live":False},immutable=True)
     with patch("openai.OpenAI",forbidden),patch("llm.OpenAI",forbidden),patch("llm.request_payload",forbidden):
+        provider_smoke(plan,workspace,root,None,live=False)
         annotations(plan,workspace,root,None,live=False)
         for phase in ("validation-verifier","validation-judge","validation-packing","validation-tables"):
             validate_stage(plan,workspace,root,phase,None,live=False)
@@ -1293,12 +1505,14 @@ def main(argv=None):
                 if args.live == args.simulate or not args.phase:
                     raise ValueError("execution requires a phase and exactly one of --live/--simulate")
                 save(root / "mode.json", {"plan_sha256":plan["plan_sha256"],"live":args.live},immutable=True)
-                if args.live and args.phase not in {"annotations","validation-verifier","validation-judge","validation-packing","validation-tables"}:
+                if args.live and args.phase not in {"provider-smoke","annotations","validation-verifier","validation-judge","validation-packing","validation-tables"}:
                     if not (root / "validation-report.json").exists() or not load(root / "validation-report.json")["exploratory_eligible"]:
                         raise ValueError("preliminary human-audited validation has not authorized the exploratory profile")
                 if args.live and args.phase=="bms3-comparison" and not (root/"development-comparison/completion.json").exists():
                     raise ValueError("publish the six-query BMS-1/BMS-3 comparison before extending the main acquisition")
                 def execute(budget):
+                    if args.phase=="provider-smoke":
+                        return provider_smoke(plan,args.workspace,root,budget,live=args.live)
                     if args.phase == "annotations" or args.phase.startswith("validation-"):
                         return validate_stage(plan,args.workspace,root,args.phase,budget,live=args.live,reviews=args.reviews)
                     if args.phase in REALTIME:

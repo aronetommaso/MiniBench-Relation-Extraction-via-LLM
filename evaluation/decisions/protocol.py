@@ -41,7 +41,7 @@ def parse(answer, spec):
     if not isinstance(answer, dict) or answer.get("name") != spec["question_id"]:
         raise ValueError("missing/foreign question identifier")
     if answer.get("type") == "refusal":
-        return {"status": "technical_unresolved", "reason": "provider_refusal"}
+        return {"status": "refused", "reason": "provider_refusal", "raw_refusal": answer}
     if answer.get("type") != spec["type"]:
         raise ValueError("wrong question type")
     def probability(value):
@@ -82,7 +82,7 @@ def merge_decision(receipt, threshold=.95):
     predicted = receipt["selected_class"] if valid else None
     allowed = valid and predicted == "equivalent" and receipt["probabilities"]["equivalent"] >= threshold
     return {"backend": "decisions", "verdict": predicted, "merge_authorized": bool(allowed), "threshold": threshold,
-            "verification_status": "technical_unresolved" if not valid else
+            "verification_status": "provider_refusal" if receipt and receipt.get("status")=="refused" else "technical_unresolved" if not valid else
                 "insufficient_verification" if predicted == "equivalent" and not allowed else "verified"}
 
 

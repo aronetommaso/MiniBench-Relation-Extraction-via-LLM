@@ -81,7 +81,7 @@ class DecisionCache:
 
     def get(self, spec):
         row = self.ledger.db.execute("SELECT * FROM decision_answers WHERE key=?", (self.key(spec),)).fetchone()
-        if not row or row["state"] != "completed":
+        if not row or row["state"] not in {"completed","refused"}:
             return None
         if strict_json(row["specification"]) != spec:
             raise ValueError("cached question changed")
@@ -91,7 +91,7 @@ class DecisionCache:
         else:
             batch = self.ledger.get(row["batch"], "decisions")
             raw = strict_json(batch["receipt"])
-        answers = [a for a in raw["answers"] if a.get("name") == spec["question_id"]]
+        answers = [a for a in raw["answers"] if isinstance(a,dict) and a.get("name") == spec["question_id"]]
         if len(answers) != 1 or raw["model"] != self.model:
             raise ValueError("cached decision has no unique matching receipt")
         result = parse(answers[0], spec)
@@ -109,7 +109,7 @@ class DecisionCache:
         with Ledger(source, read_only=True) as db:
             if not db.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_answers'").fetchone():
                 return 0
-            for row in db.db.execute("SELECT * FROM decision_answers WHERE state='completed'"):
+            for row in db.db.execute("SELECT * FROM decision_answers WHERE state IN ('completed','refused')"):
                 spec = strict_json(row["specification"])
                 if spec["namespace"] != namespace or row["key"] != self.key(spec) or self.get(spec) is not None:
                     continue
@@ -118,7 +118,7 @@ class DecisionCache:
                     raw = strict_json(saved[0])
                 else:
                     raw = strict_json(db.get(row["batch"], "decisions")["receipt"])
-                matches = [a for a in raw["answers"] if a.get("name") == spec["question_id"]]
+                matches = [a for a in raw["answers"] if isinstance(a,dict) and a.get("name") == spec["question_id"]]
                 if raw["model"] != self.model or len(matches) != 1:
                     continue
                 checked = parse(matches[0], spec)
@@ -128,7 +128,7 @@ class DecisionCache:
                 with self.ledger.db:
                     self.ledger.db.execute("INSERT OR IGNORE INTO imported_receipts VALUES (?,?,?)", (self.key(spec), canonical(raw), str(source)))
                     self.ledger.db.execute("INSERT OR IGNORE INTO decision_answers VALUES (?,?,?,0,?,NULL)",
-                        (self.key(spec), canonical(spec), "completed", canonical(receipt)))
+                        (self.key(spec), canonical(spec), row["state"], canonical(receipt)))
                 count += 1
         return count
 
@@ -140,7 +140,7 @@ class DecisionCache:
             if self.get(spec) is not None:
                 continue
             old = self.ledger.db.execute("SELECT state,attempts FROM decision_answers WHERE key=?", (self.key(spec),)).fetchone()
-            if old and (old[0] in {"dispatch_intent", "unknown"} or old[1] >= 2):
+            if old and (old[0] in {"dispatch_intent", "unknown", "refusal_unmapped"} or old[1] >= 2):
                 continue
             shared = {k: spec["context"].get(k) for k in ("query", "schema", "column", "task")}
             groups[fingerprint([spec["namespace"], spec["purpose"], shared])].append(spec)
@@ -213,11 +213,14 @@ class DecisionCache:
                 if names[spec["question_id"]] != 1:
                     raise ValueError("missing/duplicate answer")
                 checked = parse(by_name[spec["question_id"]], spec)
-                if checked["status"] == "valid":
+                if checked["status"] in {"valid","refused"}:
                     valid[spec["question_id"]] = checked
             except (ValueError, TypeError, KeyError):
                 pass
-        self.ledger.finish(request, "decisions", "completed" if len(valid) == len(specs) and not foreign else "invalid_response",
+        refused=sum(r["status"]=="refused" for r in valid.values())
+        unmapped_refusal=any(isinstance(a,dict) and a.get("type")=="refusal" and
+            (not isinstance(a.get("name"),str) or a["name"] not in {s["question_id"] for s in specs} or names[a["name"]]!=1) for a in returned)
+        self.ledger.finish(request, "decisions", ("completed_with_refusals" if refused else "completed") if len(valid) == len(specs) and not foreign else "invalid_response",
                            raw, perf_counter()-started, spent)
         with self.ledger.db:
             for spec in specs:
@@ -229,6 +232,20 @@ class DecisionCache:
                     "usage": raw["usage"], "elapsed_seconds": perf_counter()-started,
                     "request_cost_usd": money(spent), "cost_scope": "whole aggregated request; do not sum per answer",
                     "ignored_foreign_answers":foreign,
-                    "validation_status": "valid" if answer else "technical_unresolved", "retry_status": "initial" if not attempts[specs.index(spec)] else "retry"}
+                    "validation_status": answer["status"] if answer else "provider_refusal_unmapped" if unmapped_refusal else "technical_unresolved", "retry_status": "initial" if not attempts[specs.index(spec)] else "retry"}
                 self.ledger.db.execute("UPDATE decision_answers SET state=?,receipt=? WHERE key=?",
-                    ("completed" if answer else "invalid_response", canonical(receipt), self.key(spec)))
+                    (("refused" if answer["status"]=="refused" else "completed") if answer else "refusal_unmapped" if unmapped_refusal else "invalid_response", canonical(receipt), self.key(spec)))
+
+    def progress(self, specs):
+        records={}
+        for spec in {self.key(s):s for s in specs}.values():
+            result=self.get(spec)
+            row=self.ledger.db.execute("SELECT state,attempts FROM decision_answers WHERE key=?",(self.key(spec),)).fetchone()
+            state="valid" if result and result["status"]=="valid" else "refused" if result else row["state"] if row else "not_requested"
+            attempts=row["attempts"] if row else 0
+            records[spec["question_id"]]={"state":state,"attempts":attempts,
+                "automatically_retryable":state in {"not_requested","invalid_response"} and attempts<2}
+        counts=dict(Counter(r["state"] for r in records.values()))
+        return {"planned":len(records),"states":counts,"complete":all(r["state"]=="valid" for r in records.values()),
+            "automatically_retryable":sum(r["automatically_retryable"] for r in records.values()),
+            "records":records,"refusals_are_terminal":True}
