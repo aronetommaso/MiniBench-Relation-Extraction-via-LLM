@@ -145,6 +145,9 @@ def phase_cost(root, phase):
 
 def status(root):
     costs = {phase: str(phase_cost(root, phase)) for phase in PHASES}
+    migration=load(root/'migration.json') if (root/'migration.json').exists() else None
+    if migration:
+        costs['previous_campaign_carryover']=migration['carryover']['committed_usd']
     from evaluation.aoe_study.judge import Ledger as JudgeLedger
     attempts={}
     for phase in PHASES:
@@ -159,11 +162,15 @@ def status(root):
             if (root/phase/"progress.json").exists() else {"complete":False,"status":"not_started"}) for phase in ("verification","association")},
         "attempts_nanodollars":attempts,
         "batch_jobs":{phase:dict(Counter(load(p)["state"] for p in (root/phase/"jobs").glob("*.json"))) for phase in ("annotations","nested-finalization","refinement")},
+        "terra_judge_batch_jobs":dict(Counter(load(p)['state'] for p in (root/'judge/batch/jobs').glob('*.json'))),
+        "terra_judge_progress":load(root/'judge/progress.json') if (root/'judge/progress.json').exists() else None,
         "unknown_reservations_preserved": True,
         "exploration_traces": len(list(root.glob("bms*/instances/*/trajectories/*/trace.json"))),
         "nested_samples": len([p for p in root.glob("bms*/instances/*/trajectories/*/sample-*.json") if ".graph." not in p.name]),
         "refinement_samples": len(list((root / "refinement").glob("*/instances/*/sample-*.json"))),
-        "validation": load(root / "validation-report.json") if (root / "validation-report.json").exists() else None}
+        "validation": load(root / "validation-report.json") if (root / "validation-report.json").exists() else None,
+        "migration":migration,
+        "exploratory_authorization":load(root/'exploratory-authorization.json') if (root/'exploratory-authorization.json').exists() else None}
 
 
 @contextmanager
@@ -171,6 +178,8 @@ def authorize(root, plan, args):
     if args.approve_plan != plan["plan_sha256"]:
         raise ValueError("live phase requires explicit frozen plan approval")
     total, scope = amount(args.campaign_max_cost_usd or "0"), amount(args.max_cost_usd or "0")
+    if plan.get('correctness_backend')=='terra-responses-batch' and total>Decimal(plan['campaign_ceiling_usd']):
+        raise ValueError('hybrid cumulative campaign ceiling cannot exceed the frozen USD 20 limit')
     if not total or not scope:
         raise ValueError("positive phase and campaign cumulative ceilings are mandatory")
     with writer_lock(root / ".campaign"):
@@ -184,7 +193,8 @@ def authorize(root, plan, args):
             if total < Decimal(grant["campaign"]) or grant["phase"] == args.phase and scope < Decimal(grant["ceiling"]):
                 raise ValueError("cumulative authorizations cannot decrease")
             previous = grant["sha256"]
-        other = sum((phase_cost(root, phase) for phase in PHASES if phase != args.phase), Decimal(0))
+        carryover=Decimal(load(root/'migration.json')['carryover']['committed_usd']) if (root/'migration.json').exists() else Decimal(0)
+        other = carryover + sum((phase_cost(root, phase) for phase in PHASES if phase != args.phase), Decimal(0))
         if other + phase_cost(root, args.phase) > total or phase_cost(root, args.phase) > scope:
             raise ValueError("ceiling below spent and retained reservations")
         grant = {"plan": plan["plan_sha256"], "previous": previous, "phase": args.phase,
@@ -549,6 +559,12 @@ def decision_cache(plan, root, phase, budget, live):
         # A compatible validation receipt, including a refusal, is not a new
         # operational inference. Never re-ask a refused question in another scope.
         cache.import_from(root/"validation-verifier/comparisons.sqlite3","sese-equivalence-decisions-v1")
+    if plan.get('migration_source'):
+        source=Path(plan['migration_source'])
+        namespaces=['sese-equivalence-decisions-v1'] if phase=='verification' else ['sese-target-association-decisions-v1'] if phase=='association' else []
+        for namespace in namespaces:
+            for path in (source/phase/'comparisons.sqlite3',source/'validation-verifier/comparisons.sqlite3',source/'provider-smoke/verifier/comparisons.sqlite3'):
+                cache.import_from(path,namespace)
     return cache, client
 
 
@@ -667,6 +683,10 @@ def final_slots(plan, root):
 
 
 def judge(plan, root, budget, *, live):
+    if plan.get('correctness_backend')=='terra-responses-batch':
+        if not live:raise ValueError('hybrid judge is live-only; offline checks use targeted regression tests')
+        from .hybrid_pilot import terra_judge
+        return terra_judge(plan,root,budget)
     require_refinement(plan, root)
     from evaluation.aoe_semantic_posthoc.runner import tables
     from evaluation.aoe_semantic_posthoc.protocol import accepted
@@ -1005,6 +1025,9 @@ def packing_audit(plan, workspace, root, budget, live):
 
 
 def preflight(plan, workspace, root):
+    if plan.get('correctness_backend')=='terra-responses-batch':
+        from .hybrid_pilot import preflight as hybrid_preflight
+        return hybrid_preflight(plan,workspace,root)
     from evaluation.decisions.adapters import annotation_request
     from evaluation.decisions.protocol import question, payload
     from experiments.batch_api import charge
@@ -1289,6 +1312,11 @@ def report(plan, workspace, root):
     data["condition_display_names"] = {a:a for a in ('DR-UQ', *core.ARMS)}
     data["resources"] = status(root)
     data["accounting"] = data["resources"]
+    if plan.get('correctness_backend')=='terra-responses-batch':
+        data['correctness_backend']='terra-responses-batch'
+        data['original_validation_eligible']=False
+        data['exploratory_authorization']=data['resources']['exploratory_authorization']
+        data['methodology_freeze']=False
     data['semantic_coverage']={'scored':sum(verdicts.get(s['slot'],{}).get('status')=='scored' for s in slots),'targets':len(slots)}
     try:
         require_refinement(plan, root)
@@ -1300,7 +1328,9 @@ def report(plan, workspace, root):
             phases_terminal &= bool(progress) and not any(r['state'] in {'not_requested','dispatch_intent','unknown','provider_mismatch'} or r['automatically_retryable'] for r in records)
         unresolved_billing=any(row['reserved'] or row['state'] in {'dispatch_intent','delivery_unknown','provider_mismatch'}
             for rows in data['resources']['attempts_nanodollars'].values() for row in rows)
-        data['campaign_complete']=bool(len(slots)==240 and (root/'judge/final-evaluations.json').exists() and phases_terminal and not unresolved_billing)
+        terra_complete=(not plan.get('correctness_backend')=='terra-responses-batch' or
+            ((root/'judge/progress.json').exists() and load(root/'judge/progress.json')['operational_complete']))
+        data['campaign_complete']=bool(len(slots)==240 and (root/'judge/final-evaluations.json').exists() and phases_terminal and not unresolved_billing and terra_complete)
     except ValueError:
         data['campaign_complete']=False
     data["benchmark_warning"] = "Historical DR-UQ only; no BMS or native DeepRead benchmark was acquired."
@@ -1547,7 +1577,10 @@ def simulate_all(plan,workspace,root):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=("prepare","preflight","recover-smoke","audit","validate","run","resume","status","report","simulate","simulate-all"))
+    parser.add_argument("command",choices=("prepare","migrate","preflight","recover-smoke","audit","validate","run","resume","status","report","simulate","simulate-all"))
+    parser.add_argument('--hybrid',action='store_true')
+    parser.add_argument('--source-workspace',type=Path)
+    parser.add_argument('--authorize-limited-evidence',action='store_true')
     parser.add_argument('--source-root',type=Path)
     parser.add_argument("--workspace",type=Path,default=DEFAULT)
     parser.add_argument("--output-root",type=Path,default=LIVE)
@@ -1561,7 +1594,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "prepare":
-            value = prepare(args.workspace)
+            if args.hybrid:
+                if args.source_root is None or args.source_workspace is None:
+                    raise ValueError('hybrid preparation requires --source-root and --source-workspace')
+                from .hybrid_pilot import prepare as prepare_hybrid
+                value=prepare_hybrid(args.workspace,args.source_workspace,args.source_root)
+            else:value = prepare(args.workspace)
             result = {"prepared":str(args.workspace),"plan_sha256":value["plan_sha256"]}
         else:
             plan = verify(args.workspace)
@@ -1572,6 +1610,10 @@ def main(argv=None):
                 raise ValueError("historical experiment root cannot be reused")
             if args.command == "status":
                 result = status(root)
+            elif args.command=='migrate':
+                if plan.get('correctness_backend')!='terra-responses-batch':raise ValueError('migrate requires a frozen hybrid plan')
+                from .hybrid_pilot import migrate
+                result=migrate(plan,args.workspace,root)
             elif args.command == 'recover-smoke':
                 if args.source_root is None:
                     raise ValueError('--source-root is required')
@@ -1592,7 +1634,11 @@ def main(argv=None):
                     raise ValueError(f"phase {args.phase} is disabled in this Hard SeSE-only Decisions campaign; historical DR-UQ archives are reused")
                 save(root / "mode.json", {"plan_sha256":plan["plan_sha256"],"live":args.live},immutable=True)
                 if args.live and args.phase not in {"provider-smoke","annotations","validation-verifier","validation-judge","validation-packing","validation-tables"}:
-                    if not (root / "validation-report.json").exists() or not load(root / "validation-report.json")["exploratory_eligible"]:
+                    if plan.get('correctness_backend')=='terra-responses-batch':
+                        from .hybrid_pilot import authorize_exploration
+                        # The authorization is separate from the immutable failed validation.
+                        authorize_exploration(plan,root,args.authorize_limited_evidence)
+                    elif not (root / "validation-report.json").exists() or not load(root / "validation-report.json")["exploratory_eligible"]:
                         raise ValueError("preliminary human-audited validation has not authorized the exploratory profile")
                 if args.live and args.phase=="bms3-comparison" and not (root/"development-comparison/completion.json").exists():
                     raise ValueError("publish the six-query BMS-1/BMS-3 comparison before extending the main acquisition")
@@ -1618,6 +1664,8 @@ def main(argv=None):
                     return judge(plan,root,budget,live=args.live)
                 if args.live:
                     with authorize(root,plan,args) as budget:
+                        if plan.get('correctness_backend')=='terra-responses-batch':
+                            save(root/'exploratory-authorization.json',authorize_exploration(plan,root,args.authorize_limited_evidence),immutable=True)
                         result = execute(budget)
                 else:
                     result = execute(None)

@@ -77,6 +77,106 @@ def import_compatible(cache, contexts, sources):
     return hits
 
 
+class BatchCorrectnessCache(ComparisonCache):
+    """The original one-comparison Terra request over the durable Responses Batch queue."""
+
+    def __init__(self, path, plan, batch_root, *, transport=None, maximum=25):
+        from experiments.batch_api import BatchQueue
+        Path(path).parent.mkdir(parents=True,exist_ok=True)
+        original = make_cache(path, plan)
+        self.__dict__.update(original.__dict__)
+        self.queue = BatchQueue(batch_root, plan, transport=transport)
+        self.maximum = maximum
+
+    def close(self):
+        self.queue.close()
+        super().close()
+
+    def authorize(self, budget):
+        self.queue.authorize(budget)
+
+    def get(self, context):
+        value = super().get(context)
+        if value is None:
+            return None
+        row = self.ledger.db.execute('SELECT provenance FROM comparisons WHERE key=?', (self.key(context),)).fetchone()
+        provenance = strict_json(row['provenance']) if row['provenance'] else {}
+        if provenance.get('response_batch_slot'):
+            from experiments.batch_api import output_text
+            receipt = self.queue.result(provenance['response_batch_slot'])
+            if not receipt or receipt.get('model') != SETTINGS['model'] or receipt.get('status') != 'completed':
+                raise ValueError('Terra cached verdict has no completed matching Batch receipt')
+            if fingerprint(self.payload([context])) != provenance['payload_sha256']:
+                raise ValueError('Terra Batch request changed after final evaluation')
+            if validate(strict_json(output_text(receipt)), context) != value:
+                raise ValueError('Terra cached verdict differs from the original Batch output')
+        return value
+
+    def compare_all(self, contexts, *, batch_size=1):
+        from experiments.batch_api import output_text
+        if batch_size != 1:
+            raise ValueError('Terra Batch preserves one original comparison per prompt')
+        unique = {self.key(c):c for c in contexts}
+        self.queue.collect()
+        for attempt in (1,2):
+            proposed = []
+            for key, context in unique.items():
+                if self.get(context) is not None:
+                    continue
+                row = self.ledger.db.execute('SELECT state FROM comparisons WHERE key=?',(key,)).fetchone()
+                if row and row['state'] in {'refused','terminal_failure','historical_unknown'}:
+                    continue
+                if attempt == 2:
+                    first = self.queue.result(fingerprint(['terra-correctness',key,1]))
+                    if first is None or first.get('status') not in {'completed','incomplete'}:
+                        continue
+                proposed.append({'slot':fingerprint(['terra-correctness',key,attempt]),
+                                 'body':self.payload([context]),'max_input_tokens':SETTINGS['max_input_tokens']})
+            if proposed:
+                self.queue.submit(proposed, maximum=self.maximum)
+            # Live Batch jobs are collected on subsequent resume, never polled in a tight loop.
+            for key, context in unique.items():
+                if self.get(context) is not None:
+                    continue
+                slot=fingerprint(['terra-correctness',key,attempt])
+                receipt=self.queue.result(slot)
+                if receipt is None:
+                    continue
+                refused=any(c.get('type')=='refusal' for output in receipt.get('output',[]) for c in output.get('content',[]))
+                decision=None; error=None
+                try:
+                    if refused or receipt.get('status')!='completed':
+                        raise ValueError('provider refusal' if refused else 'incomplete or rejected Terra output')
+                    decision=validate(strict_json(output_text(receipt)),context)
+                except (ValueError,TypeError,KeyError,ArithmeticError) as exc:
+                    error=str(exc)
+                state='completed' if decision else 'refused' if refused else 'terminal_failure' if attempt==2 or receipt.get('status') not in {'completed','incomplete'} else 'invalid_response'
+                provenance={'response_batch_slot':slot,'payload_sha256':fingerprint(self.payload([context])),
+                            'validation_error':error,'backend':'responses-batch','rubric_unchanged':True}
+                with self.ledger.db:
+                    self.ledger.db.execute('''INSERT INTO comparisons VALUES (?,?,?,?,?,?,?)
+                        ON CONFLICT(key) DO UPDATE SET state=excluded.state,attempts=excluded.attempts,
+                        decision=excluded.decision,provenance=excluded.provenance''',
+                        (key,self.namespace,canonical(context),state,attempt,canonical(decision),canonical(provenance)))
+        return {key:self.get(context) for key,context in unique.items()}
+
+    def progress(self, contexts):
+        states=Counter()
+        for context in {self.key(c):c for c in contexts}.values():
+            if self.get(context) is not None:
+                row=self.ledger.db.execute('SELECT provenance FROM comparisons WHERE key=?',(self.key(context),)).fetchone()
+                provenance=strict_json(row['provenance']) if row['provenance'] else {}
+                states['new_batch_valid' if provenance.get('response_batch_slot') else 'historical_cache_hit']+=1
+                continue
+            row=self.ledger.db.execute('SELECT state FROM comparisons WHERE key=?',(self.key(context),)).fetchone()
+            states[row['state'] if row else 'not_resolved']+=1
+        pending=self.queue.ledger.db.execute('SELECT COUNT(*) FROM attempts WHERE reserved>0 OR state IN (?,?,?)',
+            ('dispatch_intent','delivery_unknown','provider_mismatch')).fetchone()[0]
+        return {'comparisons':sum(states.values()),'states':dict(states),'pending_or_unknown_billing':pending,
+                'semantic_complete':sum(states[k] for k in ('new_batch_valid','historical_cache_hit'))==sum(states.values()),
+                'operational_complete':not pending and not any(states[k] for k in ('not_resolved','invalid_response','historical_unknown'))}
+
+
 def run(entries, cache, *, batch_size=1):
     for _ in range(4):
         requests = requests_for(entries, cache)

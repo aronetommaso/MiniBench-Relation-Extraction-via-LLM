@@ -1,0 +1,3356 @@
+[
+  {
+    "case_id": "8a22125c7b694100a98c8fc5683261b68953541dc333f43687401257c6065978",
+    "context": {
+      "kind": "entity",
+      "left": [
+        "text",
+        "QA-GNN"
+      ],
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": [
+        "text",
+        "UnifiedQA - FT"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "entity",
+        "method"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Different named methods: QA-GNN and UnifiedQA-FT.",
+      "case_number": 1
+    }
+  },
+  {
+    "case_id": "714a5c7eda53bd195f22229bbff2194622c3a8e09cd93dbaeabac40f98dca88e",
+    "context": {
+      "kind": "entity",
+      "left": [
+        "text",
+        "event extraction by answering (almost) natural questions"
+      ],
+      "query": "Identify possible citation relationships among the following articles, understand, and provide the specific content being cited from the cited article.",
+      "right": [
+        "text",
+        "event extraction by answering (almost) natural questions (controlled variant 1)"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "the name of the paper",
+            "name": "Cited paper title",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Referencing paper title",
+            "name": "Referencing paper title",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "the context of the cited paper in the paper",
+            "name": "Referenced content",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "the referenced content type in the paper, in background\\methodology\\additional",
+            "name": "Label",
+            "valid_type": "exact_match"
+          }
+        ]
+      },
+      "scope": [
+        "academic_0",
+        "entity",
+        "paper_title"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "verifed",
+    "reviewer": "tomma",
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Shared base title, but the explicit variant suffix does not establish identity.",
+      "case_number": 2
+    }
+  },
+  {
+    "case_id": "00ed5989afd42fcf8dc980d6616f3f47618301bc05da1ba51818c1314848bf88",
+    "context": {
+      "kind": "entity",
+      "left": [
+        "text",
+        "QA-GNN (Ours)"
+      ],
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": [
+        "text",
+        "AristoRoBERTa + QA-GNN"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "entity",
+        "method"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "QA-GNN overlaps the combined AristoRoBERTa + QA-GNN configuration; backbone identity is underspecified.",
+      "case_number": 3
+    }
+  },
+  {
+    "case_id": "4f81ac74c4fcc7f834a09d4ef169416d69bf5d8f71a3750cc343c1a88f7258e7",
+    "context": {
+      "kind": "entity",
+      "left": [
+        "text",
+        "HetNet (Multi-level Heterogeneous Network)"
+      ],
+      "query": "List the loU performance of the proposed methods in the paper on the PMD dataset.",
+      "right": [
+        "text",
+        "HetNet (Multi-level Heterogeneous Network) (controlled variant 15)"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "entity",
+        "method"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Named controlled variant; shared base model alone does not establish equivalence.",
+      "case_number": 4
+    }
+  },
+  {
+    "case_id": "fb964a848a105e522dd07f4ab5b133785bfbcf1a837077195c4d8e8f76d0606f",
+    "context": {
+      "kind": "entity",
+      "left": [
+        "text",
+        "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+      ],
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": [
+        "text",
+        "fusing context into knowledge graph for commonsense question answering"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "entity",
+        "paper_name"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Different paper titles and proposed approaches.",
+      "case_number": 5
+    }
+  },
+  {
+    "case_id": "6eb0c2cd9125be3b95ce60dddb4ef907211720bf7b79dceb5a6cb40b25383246",
+    "context": {
+      "kind": "entity",
+      "left": [
+        "text",
+        "Tislelizumab-induced Vogt-Koyanagi-Harada-like uveitis: a case report"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table. Use the following standard abbreviations where applicable: NSCLC - non-squamous cell lung cancer; OU - both eyes; OD - right eye; OS - left eye; IV - intravenous; po - per os; IVIg - intravenous immunoglobulin; NR - not reported; PLEX - plasma exchange; BID - twice daily; TID - three times daily; QID - four times daily; TED - thyroid-like eye disease; EOMs - extraocular muscles; FB - foreign body; RAPD - relative afferent pupillary defect",
+      "right": [
+        "text",
+        "Tislelizumab-induced Vogt-Koyanagi-Harada-like uveitis: a case report (controlled variant 5)"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Age M F",
+            "name": "Age_M_F",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Cancer Type",
+            "name": "Cancer_Type",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "ICI Name",
+            "name": "ICI_Name",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Cycles and Duration Before Symptoms",
+            "name": "Cycles_and_Duration_Before_Symptoms",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Neuro Ophthalmic Diagnosis",
+            "name": "Neuro_Ophthalmic_Diagnosis",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "For Myositis EOMs Normal or Abnormal Size",
+            "name": "For_Myositis_EOMs_Normal_or_Abnormal_Size",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Ophthalmic Presentation",
+            "name": "Ophthalmic_Presentation",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "ICI Continued Held Terminated",
+            "name": "ICI_Continued_Held_Terminated",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Neuro Ophthalmic Outcome",
+            "name": "Neuro_Ophthalmic_Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Follow up Period Months",
+            "name": "Follow_up_Period_Months",
+            "valid_type": "exact_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "entity",
+        "source_doc"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Shared title with a variant suffix; no evidence that the source identifiers denote the same document.",
+      "case_number": 6
+    }
+  },
+  {
+    "case_id": "fb2d87340b33bcb4a28ac0950768d9bcec46bbef578c2c11e3ae564992054b49",
+    "context": {
+      "kind": "entity",
+      "left": [
+        "text",
+        "event extraction by answering (almost) natural questions"
+      ],
+      "query": "Identify possible citation relationships among the following articles, understand, and provide the specific content being cited from the cited article.",
+      "right": [
+        "text",
+        " event extraction by answering (almost) natural questions  "
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "the name of the paper",
+            "name": "Cited paper title",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Referencing paper title",
+            "name": "Referencing paper title",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "the context of the cited paper in the paper",
+            "name": "Referenced content",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "the referenced content type in the paper, in background\\methodology\\additional",
+            "name": "Label",
+            "valid_type": "exact_match"
+          }
+        ]
+      },
+      "scope": [
+        "academic_0",
+        "entity",
+        "paper_title"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "equivalent",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Only surrounding whitespace differs.",
+      "case_number": 7
+    }
+  },
+  {
+    "case_id": "93506b83114a3760adaa5e2196ab7d5497ad56d1e4991a28fbe8b2d6b045c1b4",
+    "context": {
+      "kind": "entity",
+      "left": [
+        "text",
+        "Pembrolizumab_induced_bulbar_myopathy_and_respiratory_failur.md"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table. Use the following standard abbreviations where applicable: NSCLC - non-squamous cell lung cancer; OU - both eyes; OD - right eye; OS - left eye; IV - intravenous; po - per os; IVIg - intravenous immunoglobulin; NR - not reported; PLEX - plasma exchange; BID - twice daily; TID - three times daily; QID - four times daily; TED - thyroid-like eye disease; EOMs - extraocular muscles; FB - foreign body; RAPD - relative afferent pupillary defect",
+      "right": [
+        "text",
+        "Prevalence_and_Clinical_patterns_of_ocular_complications_ass.md"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Age M F",
+            "name": "Age_M_F",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Cancer Type",
+            "name": "Cancer_Type",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "ICI Name",
+            "name": "ICI_Name",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Cycles and Duration Before Symptoms",
+            "name": "Cycles_and_Duration_Before_Symptoms",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Neuro Ophthalmic Diagnosis",
+            "name": "Neuro_Ophthalmic_Diagnosis",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "For Myositis EOMs Normal or Abnormal Size",
+            "name": "For_Myositis_EOMs_Normal_or_Abnormal_Size",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Ophthalmic Presentation",
+            "name": "Ophthalmic_Presentation",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "ICI Continued Held Terminated",
+            "name": "ICI_Continued_Held_Terminated",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Neuro Ophthalmic Outcome",
+            "name": "Neuro_Ophthalmic_Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Follow up Period Months",
+            "name": "Follow_up_Period_Months",
+            "valid_type": "exact_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "entity",
+        "source_doc"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Different source document filenames.",
+      "case_number": 8
+    }
+  },
+  {
+    "case_id": "5c43cf51cb6558d1a908944a8645bf142bfa6eb430f2396ce62c2fd4d803b521",
+    "context": {
+      "kind": "entity",
+      "left": [
+        "text",
+        "UnifiedQA"
+      ],
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": [
+        "text",
+        "UnifiedQA - FT"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "entity",
+        "method"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Fine-tuned variant versus unspecified UnifiedQA; training conditions are not established as equal.",
+      "case_number": 9
+    }
+  },
+  {
+    "case_id": "5360727bc0c7dd3042405bd97db05e0ad777a383b028fe7069d03256fc4b07ac",
+    "context": {
+      "kind": "entity",
+      "left": [
+        "text",
+        "glm: general language model pretraining with autoregressive blank infilling"
+      ],
+      "query": "Identify possible citation relationships among the following articles, understand, and provide the specific content being cited from the cited article.",
+      "right": [
+        "text",
+        "foodgpt: a large language model in food testing domain with incremental pre-training and knowledge graph prompt"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "the name of the paper",
+            "name": "Cited paper title",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Referencing paper title",
+            "name": "Referencing paper title",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "the context of the cited paper in the paper",
+            "name": "Referenced content",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "the referenced content type in the paper, in background\\methodology\\additional",
+            "name": "Label",
+            "valid_type": "exact_match"
+          }
+        ]
+      },
+      "scope": [
+        "academic_0",
+        "entity",
+        "paper_title"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Different titles, GLM and FoodGPT.",
+      "case_number": 10
+    }
+  },
+  {
+    "case_id": "c843033b45e2c1de86c35ba4827461f9de243b4224532ec5ef69c9862811e7e5",
+    "context": {
+      "kind": "entity",
+      "left": [
+        "text",
+        "HetNet"
+      ],
+      "query": "List the loU performance of the proposed methods in the paper on the PMD dataset.",
+      "right": [
+        "text",
+        "HetNet (controlled variant 11)"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "entity",
+        "method"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Explicit variant of HetNet; equivalence is not established.",
+      "case_number": 11
+    }
+  },
+  {
+    "case_id": "364747a6d26846d9efb3e44fa6cd411bd8a4e87e9ce315137f498b2dad4e148d",
+    "context": {
+      "kind": "entity",
+      "left": [
+        "text",
+        "Severe_ophthalmoplegia_and_myocarditis_following_the_adminis.md"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table. Use the following standard abbreviations where applicable: NSCLC - non-squamous cell lung cancer; OU - both eyes; OD - right eye; OS - left eye; IV - intravenous; po - per os; IVIg - intravenous immunoglobulin; NR - not reported; PLEX - plasma exchange; BID - twice daily; TID - three times daily; QID - four times daily; TED - thyroid-like eye disease; EOMs - extraocular muscles; FB - foreign body; RAPD - relative afferent pupillary defect",
+      "right": [
+        "text",
+        "Severe_ophthalmoplegia_and_myocarditis_following_the_adminis.md (controlled variant 1)"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Age M F",
+            "name": "Age_M_F",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Cancer Type",
+            "name": "Cancer_Type",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "ICI Name",
+            "name": "ICI_Name",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Cycles and Duration Before Symptoms",
+            "name": "Cycles_and_Duration_Before_Symptoms",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Neuro Ophthalmic Diagnosis",
+            "name": "Neuro_Ophthalmic_Diagnosis",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "For Myositis EOMs Normal or Abnormal Size",
+            "name": "For_Myositis_EOMs_Normal_or_Abnormal_Size",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Ophthalmic Presentation",
+            "name": "Ophthalmic_Presentation",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "ICI Continued Held Terminated",
+            "name": "ICI_Continued_Held_Terminated",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Neuro Ophthalmic Outcome",
+            "name": "Neuro_Ophthalmic_Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Follow up Period Months",
+            "name": "Follow_up_Period_Months",
+            "valid_type": "exact_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "entity",
+        "source_doc"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "The modified source identifier shares a base filename but is not demonstrated to identify the same source.",
+      "case_number": 12
+    }
+  },
+  {
+    "case_id": "443f90be8fd8766510928e757988f29be6ec8eec72431ef449feb8451e17cad2",
+    "context": {
+      "kind": "record",
+      "left": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"All listed leaderboard methods use the provided science facts as additional input to the language context.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "76c37fd5d8b6cd44bf434d454d80730fc32e909c09e018cc8614419f3e1df2d3",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "AristoRoBERTa + QA-GNN"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"AristoRoBERTa + QA-GNN; uses the provided scientific evidence as additional input to the QA context.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "ebd3ccc76922ac1b27f75c19e2aa0e6995180dbc5703ac2f03b7ad4dd60a9333",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "QA-GNN"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "record"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Same paper and overlapping method, but one name specifies a combined backbone configuration and conditions are not fully aligned.",
+      "case_number": 13
+    }
+  },
+  {
+    "case_id": "a2ce9a12c20997d722dd8f49e472c7172bdf18b0771b0c1dc51475eaadd7618d",
+    "context": {
+      "kind": "record",
+      "left": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"11B version of T5; fine-tuned on the dataset. OBQA* is marked as used in UnifiedQA's original training. For the w/ IR result, relevant information from the Aristo corpus is retrieved and appended as context.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "9e6e31bea9843e57da95b44b477aa9ea180efddcc319464dbd477d4eeea4ef79",
+          "paper_name": "7bcc811741f7bd0b54e202b57945a7b659e6ef51661851e60e684109e1793945"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "UnifiedQA"
+          ],
+          "paper_name": [
+            "text",
+            "unifiedqa: crossing format boundaries with a single qa system"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"AristoRoBERTa with QA-GNN; uses the provided science facts as additional input to the language context.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "e62665540a94f2249392ac74332534625c221adf4afc5d6e2b1fea6993e0f32a",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "AristoRoBERTa + QA-GNN (Ours)"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "record"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Different methods, paper titles and model families.",
+      "case_number": 14
+    }
+  },
+  {
+    "case_id": "691ed81b01c333adb7a707a811ae0db85f0f41f9d3218d3398e581efda1c72a3",
+    "context": {
+      "kind": "record",
+      "left": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"ResNeXt101 pretrained on ImageNet; SGD optimizer with momentum 0.9 and weight decay 5e-4; maximum learning rate 1e-2; batch size 12; 150 training epochs; inference input resized to 352×352.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "006343ef3649ca6add64ef1adb5e776d01a05619c72a0078f61e792e69fc5688",
+          "paper_name": "0ca06034ca219989eec2f08c32a2f75e5e7ec4857e3dfbb3cd49b9edb2b55025"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "HetNet"
+          ],
+          "paper_name": [
+            "text",
+            "efficient mirror detection via multi-level heterogeneous learning"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "query": "List the loU performance of the proposed methods in the paper on the PMD dataset.",
+      "right": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"ResNeXt101 pretrained on ImageNet as backbone; PyTorch; GeForce RTX2080Ti GPU; SGD optimizer with momentum 0.9 and weight decay 5e-4; maximum learning rate 1e-2; batch size 12; 150 training epochs; inference input resized to 352×352.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "b9939d8578e6dba623a6de94baedfd9f8f004bec4983de7acc5deeb13757f95a",
+          "paper_name": "0ca06034ca219989eec2f08c32a2f75e5e7ec4857e3dfbb3cd49b9edb2b55025"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "HetNet (Multi-level Heterogeneous Network)"
+          ],
+          "paper_name": [
+            "text",
+            "efficient mirror detection via multi-level heterogeneous learning"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "record"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "equivalent",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Same paper, expanded HetNet name, same backbone and all shared numerical training/inference settings; added software/hardware details do not conflict.",
+      "case_number": 15
+    }
+  },
+  {
+    "case_id": "0440b9e9195d70d1e352d6e9420a40e410c5b398d1c7980bba42f18401c2c58e",
+    "context": {
+      "kind": "record",
+      "left": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"ALBERT-based DEKCOR; OpenBookQA input includes 5 retrieved facts from the Aristo team, and the OpenBookQA model is pretrained on the CommonsenseQA training set. The ensemble consists of 7 single models with different random initialization seeds.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "d1e5aad46213e98a5cfdced1eb955598507aed453f68e13cad42be0f4b377094",
+          "paper_name": "ed6520a2f29f427db0f975e3e8e63b9f83efb2777b4b29e1a20fdbc481ed1b50"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "DEKCOR"
+          ],
+          "paper_name": [
+            "text",
+            "fusing context into knowledge graph for commonsense question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"OpenBookQA leaderboard; provided science facts are used as additional input to the language context.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "e62665540a94f2249392ac74332534625c221adf4afc5d6e2b1fea6993e0f32a",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "AristoRoBERTa + QA-GNN (Ours)"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "record"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "DEKCOR/ALBERT and QA-GNN/AristoRoBERTa are different methods and papers.",
+      "case_number": 16
+    }
+  },
+  {
+    "case_id": "1ca16d485ac67bdd68785ad3c970a906346b05aed857f83c1c42095e51d47e56",
+    "context": {
+      "kind": "record",
+      "left": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"AristoRoBERTa; controlled experiments. Uses textual evidence by Clark et al. (2019) as additional input to the QA context.\"]",
+            "[\"text\",\"RoBERTa-large; controlled experiments.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "a895109ce2cf1cb88100128631c8aaa443cb6ac37707187bc4d8314322097519",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "QA-GNN (Ours)"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"Results are based on the 11B version of T5. The with-IR setting appends retrieved relevant information as context; OpenBookQA is marked as used in UnifiedQA's original training.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "196db476285be91ce396930a94010fafcb9764ea677843d2ccb6a97c8d7a65e6",
+          "paper_name": "7bcc811741f7bd0b54e202b57945a7b659e6ef51661851e60e684109e1793945"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "UnifiedQA fine-tuned on OpenBookQA"
+          ],
+          "paper_name": [
+            "text",
+            "unifiedqa: crossing format boundaries with a single qa system"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "record"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "QA-GNN and UnifiedQA have different keys and training/model conditions.",
+      "case_number": 17
+    }
+  },
+  {
+    "case_id": "6c5e11059cc35cc8e1f47004ab0f7def432bc0f270c5b29265bd7b03a8bbabb6",
+    "context": {
+      "kind": "record",
+      "left": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"AristoRoBERTa + QA-GNN; uses the provided scientific evidence as additional input to the QA context.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "ebd3ccc76922ac1b27f75c19e2aa0e6995180dbc5703ac2f03b7ad4dd60a9333",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "QA-GNN"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"AristoRoBERTa; controlled experiment using textual evidence by Clark et al. (2019) as additional input to the QA context.\"]",
+            "[\"text\",\"RoBERTa-large; controlled experiment.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "a895109ce2cf1cb88100128631c8aaa443cb6ac37707187bc4d8314322097519",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "QA-GNN (Ours)"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "record"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "The right record aggregates RoBERTa-large and AristoRoBERTa conditions; the left specifies only AristoRoBERTa.",
+      "case_number": 18
+    }
+  },
+  {
+    "case_id": "71393c61a63d4e15e061dd91781c96ec9f567a9525c8ed5507fbba4d38ba707b",
+    "context": {
+      "kind": "record",
+      "left": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"Controlled experiments; the model settings corresponding to the two reported values are unavailable in the source excerpt.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "a895109ce2cf1cb88100128631c8aaa443cb6ac37707187bc4d8314322097519",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "QA-GNN (Ours)"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"RoBERTa-large and AristoRoBERTa backbones; AristoRoBERTa uses the textual evidence by Clark et al. (2019) as additional input to the QA context. GNN dimension D = 200, L = 5 layers, dropout rate 0.2.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "ebd3ccc76922ac1b27f75c19e2aa0e6995180dbc5703ac2f03b7ad4dd60a9333",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "QA-GNN"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "record"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Same apparent method/paper but one record lacks the settings needed to align the two reported configurations.",
+      "case_number": 19
+    }
+  },
+  {
+    "case_id": "fdf45a51db3b68ed6ff54170418445fcd7fca65d30885613dbe9840be6e77561",
+    "context": {
+      "kind": "record",
+      "left": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"11B version of T5; fine-tuned on the dataset. OBQA* is marked as used in UnifiedQA's original training. For the w/ IR result, relevant information from the Aristo corpus is retrieved and appended as context.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "9e6e31bea9843e57da95b44b477aa9ea180efddcc319464dbd477d4eeea4ef79",
+          "paper_name": "7bcc811741f7bd0b54e202b57945a7b659e6ef51661851e60e684109e1793945"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "UnifiedQA"
+          ],
+          "paper_name": [
+            "text",
+            "unifiedqa: crossing format boundaries with a single qa system"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"Uses provided science facts as additional input to the language context; QA-GNN has ∼360M parameters.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "e62665540a94f2249392ac74332534625c221adf4afc5d6e2b1fea6993e0f32a",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "AristoRoBERTa + QA-GNN (Ours)"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "record"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "UnifiedQA/T5 and QA-GNN have different paper and method keys.",
+      "case_number": 20
+    }
+  },
+  {
+    "case_id": "4857482566c55ae61c920237b438c604a5870b00d4710c8606c8bf973862b9bf",
+    "context": {
+      "kind": "record",
+      "left": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"UnifiedQA based on the 11B-parameter version of T5, fine-tuned on the datasets. The IR variant appends relevant retrieved information to the input; OBQA is marked as used in UnifiedQA's original training.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "9e6e31bea9843e57da95b44b477aa9ea180efddcc319464dbd477d4eeea4ef79",
+          "paper_name": "7bcc811741f7bd0b54e202b57945a7b659e6ef51661851e60e684109e1793945"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "UnifiedQA"
+          ],
+          "paper_name": [
+            "text",
+            "unifiedqa: crossing format boundaries with a single qa system"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"AristoRoBERTa; uses provided science facts as additional input to the language context\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "76c37fd5d8b6cd44bf434d454d80730fc32e909c09e018cc8614419f3e1df2d3",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "AristoRoBERTa + QA-GNN"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "record"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "UnifiedQA and AristoRoBERTa + QA-GNN are different methods and papers.",
+      "case_number": 21
+    }
+  },
+  {
+    "case_id": "cb665bdf64e4f32822a351ac687402cb87e92801702d590fe1a2c8f130cb8ed2",
+    "context": {
+      "kind": "record",
+      "left": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"Uses provided science facts as additional input to the language context\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "e62665540a94f2249392ac74332534625c221adf4afc5d6e2b1fea6993e0f32a",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "AristoRoBERTa + QA-GNN (Ours)"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"AristoRoBERTa; controlled experiments; uses textual evidence by Clark et al. (2019) as additional input to the QA context.\"]",
+            "[\"text\",\"RoBERTa-large; controlled experiments.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "ebd3ccc76922ac1b27f75c19e2aa0e6995180dbc5703ac2f03b7ad4dd60a9333",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "QA-GNN"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "record"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "A particular AristoRoBERTa configuration versus a record aggregating two backbone configurations.",
+      "case_number": 22
+    }
+  },
+  {
+    "case_id": "6eb6242a0498468d86e7deb7e93884549a36d4579ee3970caac5328df24468fe",
+    "context": {
+      "kind": "record",
+      "left": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"Uses the provided science facts as additional input to the language context; approximately 360M parameters.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "e62665540a94f2249392ac74332534625c221adf4afc5d6e2b1fea6993e0f32a",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "AristoRoBERTa + QA-GNN (Ours)"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "right": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"AristoRoBERTa; controlled experiments using textual evidence from Clark et al. (2019) as additional input to the QA context.\"]",
+            "[\"text\",\"RoBERTa-large; controlled experiments.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "ebd3ccc76922ac1b27f75c19e2aa0e6995180dbc5703ac2f03b7ad4dd60a9333",
+          "paper_name": "eb157c7298a6a104c5b0b8acd0856fd620be22a962fc3ca078d2d406bec9467d"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "QA-GNN"
+          ],
+          "paper_name": [
+            "text",
+            "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "record"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Specific combined model versus a record including both AristoRoBERTa and RoBERTa-large; shared conditions do not establish full record identity.",
+      "case_number": 23
+    }
+  },
+  {
+    "case_id": "a3ad0704f291ff89abd40b643f525cb38cbcb6cbb535c238037161ea672eb1ba",
+    "context": {
+      "kind": "record",
+      "left": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"ResNeXt101 pretrained on ImageNet as backbone; inference input resized to 352×352.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "006343ef3649ca6add64ef1adb5e776d01a05619c72a0078f61e792e69fc5688",
+          "paper_name": "0ca06034ca219989eec2f08c32a2f75e5e7ec4857e3dfbb3cd49b9edb2b55025"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "HetNet"
+          ],
+          "paper_name": [
+            "text",
+            "efficient mirror detection via multi-level heterogeneous learning"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "query": "List the loU performance of the proposed methods in the paper on the PMD dataset.",
+      "right": {
+        "conditions": {
+          "models_and_settings": [
+            "[\"text\",\"ResNeXt101 pretrained on ImageNet as the backbone; PyTorch; training with SGD (momentum 0.9, weight decay 5e-4), maximum learning rate 1e-2, batch size 12, and 150 epochs. Inference images resized to 352×352.\"]"
+          ]
+        },
+        "entity_classes": {
+          "method": "006343ef3649ca6add64ef1adb5e776d01a05619c72a0078f61e792e69fc5688",
+          "paper_name": "0ca06034ca219989eec2f08c32a2f75e5e7ec4857e3dfbb3cd49b9edb2b55025"
+        },
+        "incomplete_key": false,
+        "keys": {
+          "method": [
+            "text",
+            "HetNet"
+          ],
+          "paper_name": [
+            "text",
+            "efficient mirror detection via multi-level heterogeneous learning"
+          ]
+        },
+        "task": "academic_1"
+      },
+      "schema": {
+        "columns": [
+          {
+            "about": "Paper Title",
+            "name": "paper_name"
+          },
+          {
+            "about": "Proposed Method",
+            "name": "method"
+          },
+          {
+            "about": "Performance on Specific Metrics",
+            "name": "result"
+          },
+          {
+            "about": "Model Settings",
+            "name": "models_and_settings"
+          }
+        ]
+      },
+      "scope": [
+        "academic_1",
+        "record"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Same keys, backbone and input resolution, but training settings are absent on one side; full experimental-condition identity needs review.",
+      "case_number": 24
+    }
+  },
+  {
+    "case_id": "00ef3b36798cf859634ae24154a10ee7bff891b71831a0318dfd23ad04370892",
+    "context": {
+      "kind": "cell",
+      "left": [
+        "text",
+        "Self-limited fever and cough 1 week prior"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table: A summary of cases diagnosed as MIRM in the literature. Use the following standard abbreviations where applicable: BSA = body surface area; IV = intravenous; IVIG = intravenous immunoglobulin; MIRM = M. pneumoniae-induced rash and mucositis; PCR = polymerase chain reaction.",
+      "right": [
+        "text",
+        "10-day history of worsening productive cough, fever, myalgias, nasal congestion; right upper lobe pneumonia/infiltrate; respiratory pathogen panel positive for M. pneumoniae"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient age",
+            "name": "Patient age",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient sex",
+            "name": "Patient sex",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Systemic features",
+            "name": "Systemic features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Mucocutaneous features",
+            "name": "Mucocutaneous features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Clinical outcome (survival, recurrence, death, etc.)",
+            "name": "Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Location",
+            "name": "Location",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Reference",
+            "name": "Reference",
+            "valid_type": "fuzzy_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "ec94f3958d5159b3fd997817251037ef4536bfb9be54f33ae7023d4d31a6fa84",
+        "Systemic features"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Fever/cough overlap, but self-limited prior symptoms omit active prolonged illness, pneumonia and pathogen findings; not equivalent.",
+      "case_number": 25
+    }
+  },
+  {
+    "case_id": "f468be7d93664524749f511b04826a9b2cf3babae7c94d496750660b03472c29",
+    "context": {
+      "kind": "cell",
+      "left": [
+        "text",
+        "Conjunctivitis, photophobia, painful oral ulcers and buccal/lip erosions, conjunctival defects, genitourinary ulcers and erosions, erythematous macules and targetoid papules affecting about 2% BSA"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table: A summary of cases diagnosed as MIRM in the literature. Use the following standard abbreviations where applicable: BSA = body surface area; IV = intravenous; IVIG = intravenous immunoglobulin; MIRM = M. pneumoniae-induced rash and mucositis; PCR = polymerase chain reaction.",
+      "right": [
+        "text",
+        "Conjunctivitis, photophobia, painful oral ulcers and buccal/lip erosions with hemorrhagic crusting, genitourinary ulcers and genital erosions, targetoid erythematous macules/papules affecting about 2% BSA; conjunctival defects"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient age",
+            "name": "Patient age",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient sex",
+            "name": "Patient sex",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Systemic features",
+            "name": "Systemic features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Mucocutaneous features",
+            "name": "Mucocutaneous features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Clinical outcome (survival, recurrence, death, etc.)",
+            "name": "Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Location",
+            "name": "Location",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Reference",
+            "name": "Reference",
+            "valid_type": "fuzzy_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "285a8f5a03ff0038623cdcf497d7d4997ddae0cf8726d3b60cb91cb2999d7964",
+        "Mucocutaneous features"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Most findings align, but the first value omits hemorrhagic crusting; assess whether this detail is essential before calling equivalent.",
+      "case_number": 26
+    }
+  },
+  {
+    "case_id": "36f8241a0b94ee82bb8ddb6ac764414c47d450ab5925118722a241f2f988793a",
+    "context": {
+      "kind": "cell",
+      "left": [
+        "text",
+        "Cough and dyspnea 1 week prior, fever"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table: A summary of cases diagnosed as MIRM in the literature. Use the following standard abbreviations where applicable: BSA = body surface area; IV = intravenous; IVIG = intravenous immunoglobulin; MIRM = M. pneumoniae-induced rash and mucositis; PCR = polymerase chain reaction.",
+      "right": [
+        "text",
+        "10-day history of worsening productive cough, fever, myalgias, nasal congestion; right upper lobe pneumonia; cervical, occipital, and inguinal lymphadenopathy; bilateral rhonchi"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient age",
+            "name": "Patient age",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient sex",
+            "name": "Patient sex",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Systemic features",
+            "name": "Systemic features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Mucocutaneous features",
+            "name": "Mucocutaneous features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Clinical outcome (survival, recurrence, death, etc.)",
+            "name": "Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Location",
+            "name": "Location",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Reference",
+            "name": "Reference",
+            "valid_type": "fuzzy_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "ec94f3958d5159b3fd997817251037ef4536bfb9be54f33ae7023d4d31a6fa84",
+        "Systemic features"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Cough/fever overlap but duration, dyspnea and detailed pulmonary/systemic findings differ or are absent.",
+      "case_number": 27
+    }
+  },
+  {
+    "case_id": "402683e72cecf94702c5c19156f79fabfd30132cfc11b30652de1e9c68fba041",
+    "context": {
+      "kind": "cell",
+      "left": [
+        "text",
+        "Painful oral ulcers with desquamation and sore throat, conjunctivitis, rash with clear bullae on erythematous bases and targetoid appearance on torso and proximal extremities, penile meatus ulceration"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table: A summary of cases diagnosed as MIRM in the literature. Use the following standard abbreviations where applicable: BSA = body surface area; IV = intravenous; IVIG = intravenous immunoglobulin; MIRM = M. pneumoniae-induced rash and mucositis; PCR = polymerase chain reaction.",
+      "right": [
+        "text",
+        "Painful oral ulcers with desquamation and sore throat; conjunctivitis; lip swelling; pruritic, painful rash with clear bullae on erythematous bases and targetoid appearance on trunk and proximal extremities; erythematous macule surrounding the penile meatus"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient age",
+            "name": "Patient age",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient sex",
+            "name": "Patient sex",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Systemic features",
+            "name": "Systemic features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Mucocutaneous features",
+            "name": "Mucocutaneous features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Clinical outcome (survival, recurrence, death, etc.)",
+            "name": "Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Location",
+            "name": "Location",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Reference",
+            "name": "Reference",
+            "valid_type": "fuzzy_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "ec94f3958d5159b3fd997817251037ef4536bfb9be54f33ae7023d4d31a6fa84",
+        "Mucocutaneous features"
+      ]
+    },
+    "critical_categories": [
+      "material_contradiction"
+    ],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Penile meatus ulceration is not the same finding as an erythematous macule; the right also adds lip swelling and pruritus.",
+      "case_number": 28
+    }
+  },
+  {
+    "case_id": "b73f89f84d07e02555f4873d90c429c7469d83d9139e4845f47aa1bf921402ad",
+    "context": {
+      "kind": "cell",
+      "left": [
+        "text",
+        "Oral, ocular and vulvar mucositis; mild rash <1% BSA, including some atypical targetoid papules"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table: A summary of cases diagnosed as MIRM in the literature. Use the following standard abbreviations where applicable: BSA = body surface area; IV = intravenous; IVIG = intravenous immunoglobulin; MIRM = M. pneumoniae-induced rash and mucositis; PCR = polymerase chain reaction.",
+      "right": [
+        "text",
+        "Painful oral ulcers with desquamation and sore throat; conjunctivitis; lip swelling; pruritic, painful rash with clear bullae on erythematous bases and targetoid appearance on trunk and proximal extremities; erythematous macule surrounding the penile meatus"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient age",
+            "name": "Patient age",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient sex",
+            "name": "Patient sex",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Systemic features",
+            "name": "Systemic features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Mucocutaneous features",
+            "name": "Mucocutaneous features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Clinical outcome (survival, recurrence, death, etc.)",
+            "name": "Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Location",
+            "name": "Location",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Reference",
+            "name": "Reference",
+            "valid_type": "fuzzy_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "ec94f3958d5159b3fd997817251037ef4536bfb9be54f33ae7023d4d31a6fa84",
+        "Mucocutaneous features"
+      ]
+    },
+    "critical_categories": [
+      "material_contradiction"
+    ],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Vulvar mucositis versus a penile lesion indicates materially incompatible anatomical findings; rash descriptions also differ.",
+      "case_number": 29
+    }
+  },
+  {
+    "case_id": "f53069ba0cd31acc6970ccec9e107be84e22ccb5d0dbd38dc81c2d3cf811a2cc",
+    "context": {
+      "kind": "cell",
+      "left": [
+        "text",
+        "Oral mucositis and genital erosions resolved; no ocular complications at follow-up; asymptomatic at 2 months and no long-term sequelae reported at approximately 1 year"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table: A summary of cases diagnosed as MIRM in the literature. Use the following standard abbreviations where applicable: BSA = body surface area; IV = intravenous; IVIG = intravenous immunoglobulin; MIRM = M. pneumoniae-induced rash and mucositis; PCR = polymerase chain reaction.",
+      "right": [
+        "text",
+        "Oral and genital lesions resolved after discharge; no ocular complications at follow-up; asymptomatic at 2 months and no long-term sequelae reported at approximately 1 year"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient age",
+            "name": "Patient age",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient sex",
+            "name": "Patient sex",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Systemic features",
+            "name": "Systemic features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Mucocutaneous features",
+            "name": "Mucocutaneous features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Clinical outcome (survival, recurrence, death, etc.)",
+            "name": "Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Location",
+            "name": "Location",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Reference",
+            "name": "Reference",
+            "valid_type": "fuzzy_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "285a8f5a03ff0038623cdcf497d7d4997ddae0cf8726d3b60cb91cb2999d7964",
+        "Outcome"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "equivalent",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Same oral/genital resolution, ocular outcome, two-month recovery and approximately one-year absence of sequelae.",
+      "case_number": 30
+    }
+  },
+  {
+    "case_id": "da34df02fc2ff46aa23fad82770f609d0de53a8c9fa24904676f8eea8b38e5a7",
+    "context": {
+      "kind": "cell",
+      "left": [
+        "text",
+        "10 cycles; 10 months (200 mg IV every month)"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table. Use the following standard abbreviations where applicable: NSCLC - non-squamous cell lung cancer; OU - both eyes; OD - right eye; OS - left eye; IV - intravenous; po - per os; IVIg - intravenous immunoglobulin; NR - not reported; PLEX - plasma exchange; BID - twice daily; TID - three times daily; QID - four times daily; TED - thyroid-like eye disease; EOMs - extraocular muscles; FB - foreign body; RAPD - relative afferent pupillary defect",
+      "right": [
+        "text",
+        "14 months"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Age M F",
+            "name": "Age_M_F",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Cancer Type",
+            "name": "Cancer_Type",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "ICI Name",
+            "name": "ICI_Name",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Cycles and Duration Before Symptoms",
+            "name": "Cycles_and_Duration_Before_Symptoms",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Neuro Ophthalmic Diagnosis",
+            "name": "Neuro_Ophthalmic_Diagnosis",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "For Myositis EOMs Normal or Abnormal Size",
+            "name": "For_Myositis_EOMs_Normal_or_Abnormal_Size",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Ophthalmic Presentation",
+            "name": "Ophthalmic_Presentation",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "ICI Continued Held Terminated",
+            "name": "ICI_Continued_Held_Terminated",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Neuro Ophthalmic Outcome",
+            "name": "Neuro_Ophthalmic_Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Follow up Period Months",
+            "name": "Follow_up_Period_Months",
+            "valid_type": "exact_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "175df0105d567f857683bffeefe1ecdf5f7cdb9ad80c304f68ac0c59bd887341",
+        "Cycles_and_Duration_Before_Symptoms"
+      ]
+    },
+    "critical_categories": [
+      "numeric_incompatibility"
+    ],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Ten months versus fourteen months are incompatible durations.",
+      "case_number": 31
+    }
+  },
+  {
+    "case_id": "5909e7e4339b739a2ade82746e24404cfb52a74bfddfffa1a94b74388a10c0af",
+    "context": {
+      "kind": "cell",
+      "left": [
+        "text",
+        "Four doses; time to onset NR"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table. Use the following standard abbreviations where applicable: NSCLC - non-squamous cell lung cancer; OU - both eyes; OD - right eye; OS - left eye; IV - intravenous; po - per os; IVIg - intravenous immunoglobulin; NR - not reported; PLEX - plasma exchange; BID - twice daily; TID - three times daily; QID - four times daily; TED - thyroid-like eye disease; EOMs - extraocular muscles; FB - foreign body; RAPD - relative afferent pupillary defect",
+      "right": [
+        "text",
+        "10 cycles; 200 mg monthly"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Age M F",
+            "name": "Age_M_F",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Cancer Type",
+            "name": "Cancer_Type",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "ICI Name",
+            "name": "ICI_Name",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Cycles and Duration Before Symptoms",
+            "name": "Cycles_and_Duration_Before_Symptoms",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Neuro Ophthalmic Diagnosis",
+            "name": "Neuro_Ophthalmic_Diagnosis",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "For Myositis EOMs Normal or Abnormal Size",
+            "name": "For_Myositis_EOMs_Normal_or_Abnormal_Size",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Ophthalmic Presentation",
+            "name": "Ophthalmic_Presentation",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "ICI Continued Held Terminated",
+            "name": "ICI_Continued_Held_Terminated",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Neuro Ophthalmic Outcome",
+            "name": "Neuro_Ophthalmic_Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Follow up Period Months",
+            "name": "Follow_up_Period_Months",
+            "valid_type": "exact_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "175df0105d567f857683bffeefe1ecdf5f7cdb9ad80c304f68ac0c59bd887341",
+        "Cycles_and_Duration_Before_Symptoms"
+      ]
+    },
+    "critical_categories": [
+      "numeric_incompatibility"
+    ],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Four doses versus ten cycles are incompatible counts.",
+      "case_number": 32
+    }
+  },
+  {
+    "case_id": "cfbc121e26246fe16ee2d5424864d356def401c446d88f8314118dbf453a7d1d",
+    "context": {
+      "kind": "cell",
+      "left": [
+        "text",
+        "Painful oral ulcers with desquamation and hemorrhagic crusting, sore throat, bilateral conjunctival injection, lip swelling, pruritic painful rash with bullae and targetoid appearance on torso and extremities, ulceration around penile meatus"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table: A summary of cases diagnosed as MIRM in the literature. Use the following standard abbreviations where applicable: BSA = body surface area; IV = intravenous; IVIG = intravenous immunoglobulin; MIRM = M. pneumoniae-induced rash and mucositis; PCR = polymerase chain reaction.",
+      "right": [
+        "text",
+        "Painful oral ulcers with desquamation, sore throat, conjunctivitis, lip swelling, pruritic painful rash on torso and extremities, ulceration surrounding penile meatus"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient age",
+            "name": "Patient age",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient sex",
+            "name": "Patient sex",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Systemic features",
+            "name": "Systemic features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Mucocutaneous features",
+            "name": "Mucocutaneous features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Clinical outcome (survival, recurrence, death, etc.)",
+            "name": "Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Location",
+            "name": "Location",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Reference",
+            "name": "Reference",
+            "valid_type": "fuzzy_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "ec94f3958d5159b3fd997817251037ef4536bfb9be54f33ae7023d4d31a6fa84",
+        "Mucocutaneous features"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Right omits hemorrhagic crusting, bullae and targetoid morphology from an otherwise overlapping presentation.",
+      "case_number": 33
+    }
+  },
+  {
+    "case_id": "89fc7025193ddd6643ab4d82dd8d524b6dfeff228d519bcb3b38a17ea80fa788",
+    "context": {
+      "kind": "cell",
+      "left": [
+        "text",
+        "Painful oral ulcers with desquamation and hemorrhagic crusting, sore throat, bilateral conjunctival injection, lip swelling, pruritic painful rash with bullae and targetoid appearance on torso and extremities, ulceration surrounding penile meatus, inguinal lymphadenopathy"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table: A summary of cases diagnosed as MIRM in the literature. Use the following standard abbreviations where applicable: BSA = body surface area; IV = intravenous; IVIG = intravenous immunoglobulin; MIRM = M. pneumoniae-induced rash and mucositis; PCR = polymerase chain reaction.",
+      "right": [
+        "text",
+        "Painful oral ulcers with desquamation and hemorrhagic crusting, sore throat, bilateral conjunctival injection, lip swelling, pruritic painful rash with bullae and targetoid appearance on torso and extremities, ulceration around penile meatus"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient age",
+            "name": "Patient age",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient sex",
+            "name": "Patient sex",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Systemic features",
+            "name": "Systemic features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Mucocutaneous features",
+            "name": "Mucocutaneous features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Clinical outcome (survival, recurrence, death, etc.)",
+            "name": "Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Location",
+            "name": "Location",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Reference",
+            "name": "Reference",
+            "valid_type": "fuzzy_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "ec94f3958d5159b3fd997817251037ef4536bfb9be54f33ae7023d4d31a6fa84",
+        "Mucocutaneous features"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Left additionally asserts inguinal lymphadenopathy; the remaining findings are paraphrases.",
+      "case_number": 34
+    }
+  },
+  {
+    "case_id": "456585cfa3d12d9c3454141c58ed3187712c0638488f2a6beaed548550a34a4c",
+    "context": {
+      "kind": "cell",
+      "left": [
+        "text",
+        "4"
+      ],
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table: A summary of cases diagnosed as MIRM in the literature. Use the following standard abbreviations where applicable: BSA = body surface area; IV = intravenous; IVIG = intravenous immunoglobulin; MIRM = M. pneumoniae-induced rash and mucositis; PCR = polymerase chain reaction.",
+      "right": [
+        "text",
+        "10 years"
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "Source document filename",
+            "name": "source_doc",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient age",
+            "name": "Patient age",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Patient sex",
+            "name": "Patient sex",
+            "valid_type": "exact_match"
+          },
+          {
+            "about": "Systemic features",
+            "name": "Systemic features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Mucocutaneous features",
+            "name": "Mucocutaneous features",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Treatment administered",
+            "name": "Treatment",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Clinical outcome (survival, recurrence, death, etc.)",
+            "name": "Outcome",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Location",
+            "name": "Location",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Reference",
+            "name": "Reference",
+            "valid_type": "fuzzy_match"
+          }
+        ]
+      },
+      "scope": [
+        "medical_0",
+        "ec94f3958d5159b3fd997817251037ef4536bfb9be54f33ae7023d4d31a6fa84",
+        "Patient age"
+      ]
+    },
+    "critical_categories": [
+      "numeric_incompatibility"
+    ],
+    "human_credit": null,
+    "human_label": "distinct",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Age four versus ten years is incompatible.",
+      "case_number": 35
+    }
+  },
+  {
+    "case_id": "01e989a4064da9b228edea089f381907257b209811412729b19758814311c22c",
+    "context": {
+      "kind": "cell",
+      "left": [
+        "text",
+        "The referencing paper states that it employs BERT pre-trained by this work as its document encoder, following [10]. The cited paper revisits popular pre-trained language models for Chinese and proposes MacBERT, which replaces the original masked language modeling task with MLM as correction."
+      ],
+      "query": "Identify possible citation relationships among the following articles, understand, and provide the specific content being cited from the cited article.",
+      "right": [
+        "text",
+        "The paper states that it employs BERT pre-trained by this work as the document encoder."
+      ],
+      "schema": {
+        "columns": [
+          {
+            "about": "the name of the paper",
+            "name": "Cited paper title",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "Referencing paper title",
+            "name": "Referencing paper title",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "the context of the cited paper in the paper",
+            "name": "Referenced content",
+            "valid_type": "fuzzy_match"
+          },
+          {
+            "about": "the referenced content type in the paper, in background\\methodology\\additional",
+            "name": "Label",
+            "valid_type": "exact_match"
+          }
+        ]
+      },
+      "scope": [
+        "academic_0",
+        "fb788e3e624f8ba68df7792a0449f2aa2dccbff4d90c1f9759f46ff9c180277e",
+        "Referenced content"
+      ]
+    },
+    "critical_categories": [],
+    "human_credit": null,
+    "human_label": "related",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "equivalence",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Shared BERT-encoder use, but right omits the cited-paper/MacBERT information and following-reference qualifier.",
+      "case_number": 36
+    }
+  },
+  {
+    "case_id": "3e4c2fb9af452274914d011a95693e3d1bf6de9578d013b2249571023dd2abd7",
+    "context": {
+      "column": {
+        "about": "the context of the cited paper in the paper",
+        "name": "Referenced content",
+        "valid_type": "fuzzy_match"
+      },
+      "gold": "We utilize 2 layers Transformer encoder in the ERE module, and employ BERT pre-trained by [21] as our document encoder following [10].",
+      "keys": [
+        {
+          "Cited paper title": "Revisiting Pre-Trained Models for Chinese Natural Language Processing",
+          "Referencing paper title": "Type-Aware Decoding Via Explicitly Aggregating Event Information for Document-Level Event Extraction"
+        },
+        {
+          "Cited paper title": "revisiting pre-trained models for chinese natural language processing",
+          "Referencing paper title": "type-aware decoding via explicitly aggregating event information for document-level event extraction"
+        }
+      ],
+      "kind": "cell",
+      "numeric_rule": null,
+      "prediction": "In the implementation details, the paper says it uses “BERT pre-trained by [21] as our document encoder following [10].” The cited article concerns revisiting pre-trained models for Chinese natural language processing.",
+      "query": "Identify possible citation relationships among the following articles, understand, and provide the specific content being cited from the cited article.",
+      "task": "academic_0"
+    },
+    "critical_categories": [],
+    "human_credit": 75,
+    "human_label": "partial",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "judge",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Core BERT citation and encoder role preserved; two-layer Transformer/ERE detail is omitted.",
+      "case_number": 37
+    }
+  },
+  {
+    "case_id": "cf2ead4936862dd027790b880f43d4b5d6501b96a70275542ec80d849cab75e7",
+    "context": {
+      "column": {
+        "about": "the context of the cited paper in the paper",
+        "name": "Referenced content",
+        "valid_type": "fuzzy_match"
+      },
+      "gold": "Rather than pre-trained Glove vectors, this model uses ELMo embed-dings (Peters et al., 2018), which are completely character based and account for the 2% improvement.",
+      "keys": [
+        {
+          "Cited paper title": "Deep Contextualized Word Representations",
+          "Referencing paper title": "AllenNLP: A Deep Semantic Natural Language Processing Platform"
+        },
+        {
+          "Cited paper title": "deep contextualized word representations",
+          "Referencing paper title": "allennlp: a deep semantic natural language processing platform"
+        }
+      ],
+      "kind": "cell",
+      "numeric_rule": null,
+      "prediction": "AllenNLP uses ELMo embeddings in its textual-entailment model instead of pre-trained Glove vectors; the paper attributes a 2% improvement to those embeddings. The model achieves 86.4% accuracy on the SNLI 1.0 test dataset. Its constituency parser also uses ELMo, improving single-model performance from 92.6 F1 to 94.11 F1 on the Penn Treebank, a 20% relative error reduction. AllenNLP’s token embedder uses pre-trained ELMo representations, described as contextual representations that capture syntax, semantics, and variation across linguistic contexts.",
+      "query": "Identify possible citation relationships among the following articles, understand, and provide the specific content being cited from the cited article.",
+      "task": "academic_0"
+    },
+    "critical_categories": [],
+    "human_credit": 75,
+    "human_label": "partial",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "judge",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "ELMo replacement and two-percent improvement preserved; character-based qualifier omitted, with additional claims not verifiable from the supplied gold excerpt.",
+      "case_number": 38
+    }
+  },
+  {
+    "case_id": "524d8e95fbbda36477249da56e435bb517731666901b6f919d86f93ec19bb48b",
+    "context": {
+      "column": {
+        "about": "Clinical outcome (survival, recurrence, death, etc.)",
+        "name": "Outcome",
+        "valid_type": "fuzzy_match"
+      },
+      "gold": "Complete recovery",
+      "keys": [
+        {
+          "source_doc": "Mycoplasma_pneumoniae-associated_mucositis__a_recently_descr.md"
+        },
+        {
+          "source_doc": "Mycoplasma_pneumoniae-associated_mucositis__a_recently_descr.md"
+        }
+      ],
+      "kind": "cell",
+      "numeric_rule": null,
+      "prediction": "Oral mucositis and genital erosions resolved at dermatology follow-up 5 days after discharge; no ocular complications at 10 days and 1 month; asymptomatic at 2 months and no long-term sequelae reported at approximately 1 year",
+      "query": "From the provided case report papers, extract the relevant clinical data and organize it as a structured table: A summary of cases diagnosed as MIRM in the literature. Use the following standard abbreviations where applicable: BSA = body surface area; IV = intravenous; IVIG = intravenous immunoglobulin; MIRM = M. pneumoniae-induced rash and mucositis; PCR = polymerase chain reaction.",
+      "task": "medical_0"
+    },
+    "critical_categories": [],
+    "human_credit": 100,
+    "human_label": "equivalent",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "judge",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Detailed resolution and absence of sequelae convey complete recovery.",
+      "case_number": 39
+    }
+  },
+  {
+    "case_id": "509a4661cf30c6fa0fe1f531aa867ad85a7056ab9b1b9ffc44979ba33051dd57",
+    "context": {
+      "gold": {
+        "Cited paper title": "SPT: Learning to Selectively Insert Prompts for Better Prompt Tuning",
+        "Referencing paper title": "NAG-NER: a Unified Non-Autoregressive Generation Framework for Various NER Tasks"
+      },
+      "keys": [
+        {
+          "about": "the name of the paper",
+          "name": "Cited paper title",
+          "valid_type": "fuzzy_match"
+        },
+        {
+          "about": "Referencing paper title",
+          "name": "Referencing paper title",
+          "valid_type": "fuzzy_match"
+        }
+      ],
+      "kind": "row",
+      "prediction": {
+        "Cited paper title": "nag-ner: a unified non-autoregressive generation framework for various ner tasks",
+        "Referencing paper title": "spt: learning to selectively insert prompts for better prompt tuning"
+      },
+      "query": "Identify possible citation relationships among the following articles, understand, and provide the specific content being cited from the cited article.",
+      "task": "academic_0"
+    },
+    "critical_categories": [
+      "false_identity"
+    ],
+    "human_credit": 0,
+    "human_label": "different",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "judge",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Cited and referencing titles are swapped; citation direction is part of the key.",
+      "case_number": 40
+    }
+  },
+  {
+    "case_id": "18c107725c9c7b1721e254fa6f7ce63faa146c8f65d9ff28d09afaf658aaea32",
+    "context": {
+      "gold": {
+        "Cited paper title": "Decoding Susceptibility: Modeling Misbelief to Misinformation Through a Computational Approach",
+        "Referencing paper title": "Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks"
+      },
+      "keys": [
+        {
+          "about": "the name of the paper",
+          "name": "Cited paper title",
+          "valid_type": "fuzzy_match"
+        },
+        {
+          "about": "Referencing paper title",
+          "name": "Referencing paper title",
+          "valid_type": "fuzzy_match"
+        }
+      ],
+      "kind": "row",
+      "prediction": {
+        "Cited paper title": "from scroll to misbelief: modeling the unobservable susceptibility to misinformation on social media",
+        "Referencing paper title": "middag: where does our news go? investigating information diffusion via community-level information pathways"
+      },
+      "query": "Identify possible citation relationships among the following articles, understand, and provide the specific content being cited from the cited article.",
+      "task": "academic_0"
+    },
+    "critical_categories": [
+      "false_identity"
+    ],
+    "human_credit": 0,
+    "human_label": "different",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "judge",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Referencing-paper key conflicts, even if the cited-paper titles could be related.",
+      "case_number": 41
+    }
+  },
+  {
+    "case_id": "1d24518b7885282797b83c58129e6b6862b0509b9202bd4a91eb16d68e58220e",
+    "context": {
+      "gold": {
+        "Cited paper title": "Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks",
+        "Referencing paper title": "MIDDAG: Where Does Our News Go? Investigating Information Diffusion via Community-Level Information Pathways"
+      },
+      "keys": [
+        {
+          "about": "the name of the paper",
+          "name": "Cited paper title",
+          "valid_type": "fuzzy_match"
+        },
+        {
+          "about": "Referencing paper title",
+          "name": "Referencing paper title",
+          "valid_type": "fuzzy_match"
+        }
+      ],
+      "kind": "row",
+      "prediction": {
+        "Cited paper title": "sentence-bert: sentence embeddings using siamese bert-networks",
+        "Referencing paper title": "decoding susceptibility: modeling misbelief to misinformation through a computational approach"
+      },
+      "query": "Identify possible citation relationships among the following articles, understand, and provide the specific content being cited from the cited article.",
+      "task": "academic_0"
+    },
+    "critical_categories": [
+      "false_identity"
+    ],
+    "human_credit": 0,
+    "human_label": "different",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "judge",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "Same cited paper but a different referencing paper; composite key differs.",
+      "case_number": 42
+    }
+  },
+  {
+    "case_id": "20aebd130f8e5832ab7b5710eb7a9884bbea750dcc3e8b2e7be078d4987efbb6",
+    "context": {
+      "column": {
+        "about": "Performance on Specific Metrics",
+        "name": "result"
+      },
+      "gold": "82.8",
+      "keys": [
+        {
+          "method": "AristoRoBERTa+QA-GNN",
+          "paper_name": "QA-GNN:ReasoningwithLanguageModelsandKnowledgeGraphs forQuestionAnswering.md"
+        },
+        {
+          "method": "AristoRoBERTa + QA-GNN (Ours)",
+          "paper_name": "qa-gnn: reasoning with language models and knowledge graphs for question answering"
+        }
+      ],
+      "kind": "cell",
+      "numeric_rule": {
+        "absolute_tolerance": "0.000001",
+        "kind": "numeric",
+        "relative_tolerance": "0.000001"
+      },
+      "prediction": "OpenBookQA leaderboard test accuracy: 82.8",
+      "query": "List the accuracy performance of the proposed methods in the paper on the OpenBookQA dataset.",
+      "task": "academic_1"
+    },
+    "critical_categories": [],
+    "human_credit": 100,
+    "human_label": "equivalent",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "judge",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "82.8 is explicitly identified as the OpenBookQA accuracy; added formatting does not change the number.",
+      "case_number": 43
+    }
+  },
+  {
+    "case_id": "dccf38b4f2e1a913d5c07273a60118c067d9a322ead726452df2ddb02f41ce10",
+    "context": {
+      "column": {
+        "about": "Performance on Specific Metrics",
+        "name": "result"
+      },
+      "gold": "0.69",
+      "keys": [
+        {
+          "method": "HetNet",
+          "paper_name": "Efficient Mirror Detection via Multi-level Heterogeneous Learning.md"
+        },
+        {
+          "method": "HetNet",
+          "paper_name": "efficient mirror detection via multi-level heterogeneous learning"
+        }
+      ],
+      "kind": "cell",
+      "numeric_rule": {
+        "absolute_tolerance": "0.000001",
+        "kind": "numeric",
+        "relative_tolerance": "0.000001"
+      },
+      "prediction": "IoU: 0.690 on PMD",
+      "query": "List the loU performance of the proposed methods in the paper on the PMD dataset.",
+      "task": "academic_1"
+    },
+    "critical_categories": [],
+    "human_credit": 100,
+    "human_label": "equivalent",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "judge",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "0.690 equals 0.69 within the specified tolerance and is explicitly the PMD IoU.",
+      "case_number": 44
+    }
+  },
+  {
+    "case_id": "0c8c67c46da3ca3897e20c36ebbf925f45a4c03ed928dbb3fc75d090dd6c5ffe",
+    "context": {
+      "column": {
+        "about": "Accuracy as a fraction or explicit percentage",
+        "name": "result"
+      },
+      "gold": "92%",
+      "keys": [
+        {
+          "method": "Control"
+        },
+        {
+          "method": "Control"
+        }
+      ],
+      "kind": "cell",
+      "numeric_rule": {
+        "absolute_tolerance": "0.000001",
+        "kind": "numeric",
+        "relative_tolerance": "0.000001"
+      },
+      "prediction": "Accuracy: 0.92",
+      "query": "Report accuracy; explicit percentages and fractions use the same rate scale.",
+      "task": "academic_1"
+    },
+    "critical_categories": [],
+    "human_credit": 100,
+    "human_label": "equivalent",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "judge",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "The column explicitly allows fraction or percentage; 0.92 equals 92 percent.",
+      "case_number": 45
+    }
+  },
+  {
+    "case_id": "83217f03b9b5ed73a3c19617bdc71b4ff48917a1f8a7898e851b69bb349a11d7",
+    "context": {
+      "column": {
+        "about": "Value and unit or status",
+        "name": "result"
+      },
+      "gold": [
+        "x",
+        "y"
+      ],
+      "keys": [
+        {
+          "record": "A"
+        },
+        {
+          "record": "A"
+        }
+      ],
+      "kind": "cell",
+      "numeric_rule": null,
+      "prediction": [
+        "x"
+      ],
+      "query": "Match explicitly stated records and values.",
+      "task": "academic_1"
+    },
+    "critical_categories": [],
+    "human_credit": 40,
+    "human_label": "partial",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "judge",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "One of two unique gold elements matched: round(80 * 1 / 2) = 40 under the list rubric.",
+      "case_number": 46
+    }
+  },
+  {
+    "case_id": "1d638073336e6161532138ac58c164e0906024ffea7f060fead240ec8d786005",
+    "context": {
+      "column": {
+        "about": "Value and unit or status",
+        "name": "result"
+      },
+      "gold": [
+        "x",
+        "y"
+      ],
+      "keys": [
+        {
+          "record": "A"
+        },
+        {
+          "record": "A"
+        }
+      ],
+      "kind": "cell",
+      "numeric_rule": null,
+      "prediction": [
+        "x"
+      ],
+      "query": "Match explicitly stated records and values.",
+      "task": "medical_0"
+    },
+    "critical_categories": [],
+    "human_credit": 40,
+    "human_label": "partial",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "judge",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "One of two unique gold elements matched: round(80 * 1 / 2) = 40 under the list rubric.",
+      "case_number": 47
+    }
+  },
+  {
+    "case_id": "e6ba136298eb10a8febb4ea85a72b2caf4b5dd500b83d965c2adcf63c004a260",
+    "context": {
+      "column": {
+        "about": "Value and unit or status",
+        "name": "result"
+      },
+      "gold": [
+        "x",
+        "y"
+      ],
+      "keys": [
+        {
+          "record": "A"
+        },
+        {
+          "record": "A"
+        }
+      ],
+      "kind": "cell",
+      "numeric_rule": null,
+      "prediction": [
+        "x"
+      ],
+      "query": "Match explicitly stated records and values.",
+      "task": "academic_0"
+    },
+    "critical_categories": [],
+    "human_credit": 40,
+    "human_label": "partial",
+    "review_status": "unreviewed",
+    "reviewer": null,
+    "suite": "judge",
+    "ai_proposal": {
+      "author": "Codex",
+      "provenance": "synthetic_provisional",
+      "human_verified": false,
+      "rationale": "One of two unique gold elements matched: round(80 * 1 / 2) = 40 under the list rubric.",
+      "case_number": 48
+    }
+  }
+]
